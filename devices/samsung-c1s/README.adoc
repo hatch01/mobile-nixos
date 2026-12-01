@@ -1,0 +1,37 @@
+= Samsung Galaxy Note20 5G (`samsung-c1s`)
+
+Mainline Linux 7.2.15 (based on `pulpoff/linux-r8s`) port for the Samsung Galaxy Note20 5G (`c1s` / SM-N981B, Exynos 990 / `exynos9830`), booted via `lk3rd` (`2.4-hotfix`).
+
+== Hardware Status
+
+* *Bootloader*: `lk3rd` 2.4-hotfix (`fastboot oem enable-mainline-quirks`, `fastboot boot`, header v2, initrd <= 16 MiB).
+* *Storage*: Onboard UFS (`ufs_0` + `ufs_0_phy` + `ufs-vcc` on `gpg1-0`, FAST G4 L2) — working.
+* *Display*: `simple-framebuffer` (`1080x2400`) — working.
+* *GPU*: Mali-G77 (`panfrost`, `/dev/dri/card0` + `renderD128`, use `PAN_MESA_DEBUG=noafbc`) — working.
+* *Touchscreen*: Samsung Y79A via mainline `s6sy761` (`0-0048` on `hsi2c_15`, `4096x4096`), powered by `S2MPS19` ACPM `ldo25m` (1.8 V) / `ldo29m` (3.0 V) — working.
+* *USB*: `dwc3` peripheral mode (`gadgetfs` RNDIS networking + DHCP `172.16.42.1`) — working (disable `mobile.adbd.enable` for clean RNDIS).
+* *RTC & Keys*: `s2mps19-rtc` and `gpio-keys` (Power / VolUp / VolDown) — working.
+* *TODO*: BCM4375 Wi-Fi (`brcmfmac` PCIe + `host_cap`), native DECON DRM/KMS, audio, Bluetooth, Wacom S-Pen, modem.
+
+== Building & Flashing
+
+When building on an `x86_64-linux` host with `aarch64-linux` binfmt emulation enabled, `devices/samsung-c1s/default.nix` automatically cross-compiles the kernel natively on `x86_64` while fetching `aarch64-linux` userspace from `cache.nixos.org`:
+
+[source,sh]
+----
+nix-build --argstr device samsung-c1s --argstr system aarch64-linux -A outputs.default -o result-c1s
+----
+
+Flash `system.img` to `userdata` via Recovery ADB (avoids `lk3rd` sparse flasher hangs on large images), then `fastboot boot`:
+
+[source,sh]
+----
+# In LineageOS Recovery with ADB enabled:
+adb exec-in "dd of=/dev/block/by-name/userdata bs=4M && sync" < result-c1s/system.img
+
+# In lk3rd Fastboot Mode (hold Volume Down on boot):
+fastboot oem enable-mainline-quirks
+fastboot boot result-c1s/boot.img
+----
+
+To boot back into LineageOS later: `fastboot oem disable-mainline-quirks`.
