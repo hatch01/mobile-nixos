@@ -83,8 +83,8 @@
 +		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
 +		vdd-supply = <&ldo25m>;
 +		avdd-supply = <&ldo29m>;
-+		touchscreen-size-x = <1080>;
-+		touchscreen-size-y = <2400>;
++		touchscreen-size-x = <4096>;
++		touchscreen-size-y = <4096>;
 +	};
 +};
 +

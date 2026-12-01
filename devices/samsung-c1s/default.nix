@@ -72,6 +72,22 @@ in
     rndis = "rndis.usb0";
   };
 
+  # Ensure s6sy761 binds even if fw_devlink deferred 0-0048 on pmic-1 at early boot
+  systemd.services.c1s-touch-bind = {
+    description = "Bind Samsung s6sy761 touchscreen if deferred";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "display-manager.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      if [ -e /sys/bus/i2c/devices/0-0048 ] && [ ! -e /sys/bus/i2c/devices/0-0048/driver ]; then
+        echo 0-0048 > /sys/bus/i2c/drivers/s6sy761/bind || true
+      fi
+    '';
+  };
+
   mobile.kernel.structuredConfig = [
     (helpers: with helpers; {
       FB_SIMPLE = yes;
