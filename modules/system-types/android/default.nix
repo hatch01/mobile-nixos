@@ -154,14 +154,34 @@ in
           internal = true;
         };
 
-        flash = lib.attrsets.genAttrs [
+        dtb = lib.mkOption {
+          type = with types; nullOr (oneOf [path str]);
+          default = null;
+          description = "Path (or relative path inside kernel output) to a DTB to pass as --dtb to mkbootimg (header_version >= 2)";
+          internal = true;
+        };
+
+        header_version = lib.mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "Boot image header version to pass as --header_version to mkbootimg";
+          internal = true;
+        };
+
+        flash = (lib.attrsets.genAttrs [
           "offset_base"
           "offset_kernel"
           "offset_second"
           "offset_ramdisk"
           "offset_tags"
           "pagesize"
-        ] mkBootimgOption;
+        ] mkBootimgOption) // {
+          offset_dtb = lib.mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            internal = true;
+          };
+        };
       };
 
       appendDTB = lib.mkOption {

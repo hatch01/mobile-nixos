@@ -5,6 +5,7 @@ let
   cfg = config.mobile.hardware.socs;
   anyExynos = lib.any (v: v) [
     cfg.exynos-7880.enable
+    cfg.exynos-990.enable
   ];
 in
 {
@@ -14,6 +15,11 @@ in
       default = false;
       description = "enable when SOC is Exynos 7880";
     };
+    hardware.socs.exynos-990.enable = mkOption {
+      type = types.bool;
+      default = false;
+      description = "enable when SOC is Exynos 990 (exynos9830)";
+    };
   };
 
   config = mkMerge [
@@ -21,6 +27,11 @@ in
       mobile = mkIf cfg.exynos-7880.enable {
         system.system = "aarch64-linux";
         quirks.fb-refresher.enable = true;
+      };
+    }
+    {
+      mobile = mkIf cfg.exynos-990.enable {
+        system.system = "aarch64-linux";
       };
     }
     (mkIf anyExynos {

@@ -34,9 +34,18 @@ pkgs.runCommand name {
   ''}
   (
   set -x
+  ${optionalString (bootimg.dtb != null) ''
+  dtb="${bootimg.dtb}"
+  if [ ! -e "$dtb" ] && [ -e "$(dirname ${kernel})/$dtb" ]; then
+    dtb="$(dirname ${kernel})/$dtb"
+  fi
+  ''}
   mkbootimg \
     --kernel  $kernel \
+    ${optionalString (bootimg.header_version != null) "--header_version ${bootimg.header_version}"} \
     ${optionalString (bootimg.dt != null) "--dt ${bootimg.dt}"} \
+    ${optionalString (bootimg.dtb != null) "--dtb $dtb"} \
+    ${optionalString (bootimg.flash.offset_dtb != null) "--dtb_offset ${bootimg.flash.offset_dtb}"} \
     --ramdisk ${initrd} \
     --cmdline       "${cmdline}" \
     --base           ${bootimg.flash.offset_base   } \
