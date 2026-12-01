@@ -4,15 +4,19 @@
 }:
 
 mobile-nixos.kernel-builder {
-  version = "6.14.0-rc2-next-20250214";
+  version = "7.2.15";
   configfile = ./config.aarch64;
 
   src = fetchFromGitHub {
-    owner = "exynos990-mainline";
-    repo = "linux";
-    rev = "dc06c81e108fdcb3a085a861e705f63acf1ca253";
-    hash = "sha256-S+5MKuCGlVBib9RZX+81cj6hEFl/SUi7L9eYKsWg3yY=";
+    owner = "pulpoff";
+    repo = "linux-r8s";
+    rev = "1058a762a9e831bc4eb58b44fc240823dc86bae5";
+    hash = "sha256-/Ses8naERGCyLJsFhnDiQ16Z059K+T5QNtmBWbVUnZE=";
   };
+
+  patches = [
+    ./0001-arm64-dts-exynos990-c1s-ufs-usb-gpu-touch-reboot.patch
+  ];
 
   isModular = false;
   isCompressed = "gz";

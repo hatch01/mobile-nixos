@@ -63,6 +63,15 @@ in
     };
   };
 
+  mobile.usb.mode = "gadgetfs";
+  mobile.usb.idVendor = lib.mkDefault "18D1";
+  mobile.usb.idProduct = lib.mkDefault "D001";
+  mobile.usb.gadgetfs.functions = {
+    adb = "ffs.adb";
+    mass_storage = "mass_storage.0";
+    rndis = "rndis.usb0";
+  };
+
   mobile.kernel.structuredConfig = [
     (helpers: with helpers; {
       FB_SIMPLE = yes;
@@ -73,6 +82,18 @@ in
       SCSI_UFS_EXYNOS = yes;
       PHY_SAMSUNG_UFS = yes;
       KEYBOARD_GPIO = yes;
+      AUTOFS_FS = yes;
+      USB_DWC3 = yes;
+      USB_DWC3_EXYNOS = yes;
+      USB_DWC3_GADGET = yes;
+      PHY_EXYNOS5_USBDRD = yes;
+      MFD_SEC_I2C = yes;
+      REGULATOR_S2DOS05 = yes;
+      TOUCHSCREEN_S6SY761 = yes;
+      I2C_CHARDEV = yes;
+      DRM_PANFROST = yes;
+      PREEMPT_VOLUNTARY = lib.mkForce no;
+      PREEMPT = lib.mkForce yes;
     })
   ];
 }
