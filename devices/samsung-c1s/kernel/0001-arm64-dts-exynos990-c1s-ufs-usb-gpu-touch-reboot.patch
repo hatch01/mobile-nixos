@@ -1,7 +1,6 @@
-diff -ruN a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts
---- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-01 19:43:50.426617185 +0100
-+++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-01 19:43:50.451618318 +0100
-@@ -129,3 +129,113 @@
+--- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts
++++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts
+@@ -129,3 +129,101 @@
  &usbdrd_phy {
  	status = "okay";
  };
@@ -14,6 +13,41 @@ diff -ruN a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts b/arch/arm64/boot/dts/e
 +		enable-active-high;
 +		regulator-boot-on;
 +		regulator-always-on;
++	};
++};
++
++&pinctrl_alive {
++	pmic_irq: pmic-irq-pins {
++		samsung,pins = "gpa0-1";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV4>;
++	};
++};
++
++&acpm_ipc {
++	pmic-1 {
++		compatible = "samsung,s2mps19-pmic";
++		interrupts-extended = <&gpa0 1 IRQ_TYPE_LEVEL_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pmic_irq>;
++		wakeup-source;
++
++		regulators {
++			ldo25m: ldo25m {
++				regulator-name = "tsp_io";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++				regulator-boot-on;
++			};
++
++			ldo29m: ldo29m {
++				regulator-name = "tsp_avdd";
++				regulator-min-microvolt = <3000000>;
++				regulator-max-microvolt = <3000000>;
++				regulator-boot-on;
++			};
++		};
 +	};
 +};
 +
@@ -35,53 +69,6 @@ diff -ruN a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts b/arch/arm64/boot/dts/e
 +	status = "okay";
 +};
 +
-+&usi_i2c_peric0_2 {
-+	status = "okay";
-+};
-+
-+&hsi2c_4 {
-+	status = "okay";
-+
-+	s2dos05@60 {
-+		compatible = "samsung,s2dos05";
-+		reg = <0x60>;
-+
-+		regulators {
-+			s2dos05_ldo1: ldo1 {
-+				regulator-name = "panel_ldo1";
-+				regulator-boot-on;
-+				regulator-always-on;
-+			};
-+
-+			s2dos05_ldo2: ldo2 {
-+				regulator-name = "tsp_io";
-+				regulator-min-microvolt = <1800000>;
-+				regulator-max-microvolt = <1800000>;
-+				regulator-boot-on;
-+			};
-+
-+			s2dos05_ldo3: ldo3 {
-+				regulator-name = "tsp_avdd";
-+				regulator-min-microvolt = <3000000>;
-+				regulator-max-microvolt = <3000000>;
-+				regulator-boot-on;
-+			};
-+
-+			s2dos05_ldo4: ldo4 {
-+				regulator-name = "panel_ldo4";
-+				regulator-boot-on;
-+				regulator-always-on;
-+			};
-+
-+			s2dos05_buck: buck {
-+				regulator-name = "panel_buck";
-+				regulator-boot-on;
-+				regulator-always-on;
-+			};
-+		};
-+	};
-+};
-+
 +&usi_i2c_peric1_7 {
 +	status = "okay";
 +};
@@ -94,8 +81,8 @@ diff -ruN a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts b/arch/arm64/boot/dts/e
 +		reg = <0x48>;
 +		interrupt-parent = <&gpa1>;
 +		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
-+		vdd-supply = <&s2dos05_ldo2>;
-+		avdd-supply = <&s2dos05_ldo3>;
++		vdd-supply = <&ldo25m>;
++		avdd-supply = <&ldo29m>;
 +		touchscreen-size-x = <1080>;
 +		touchscreen-size-y = <2400>;
 +	};
@@ -115,42 +102,3 @@ diff -ruN a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts b/arch/arm64/boot/dts/e
 +&watchdog_cl2 {
 +	status = "disabled";
 +};
-diff -ruN a/arch/arm64/boot/dts/exynos/exynos990.dtsi b/arch/arm64/boot/dts/exynos/exynos990.dtsi
---- a/arch/arm64/boot/dts/exynos/exynos990.dtsi	2026-12-01 19:43:50.422617004 +0100
-+++ b/arch/arm64/boot/dts/exynos/exynos990.dtsi	2026-12-01 19:43:50.446589056 +0100
-@@ -673,6 +673,35 @@
- 		 * sit right after USI03's own (IPCLK/PCLK 11): 12. No protocol
- 		 * selector in the sysreg, only USI_CON/USI_OPTION at +0xc0.
- 		 */
-+		/* PERIC0 USI02 ("hsi2c_4" downstream, mode word usi_2 = sysreg +0x1014) */
-+		usi_i2c_peric0_2: usi@105900c0 {
-+			compatible = "samsung,exynos850-usi";
-+			reg = <0x105900c0 0x20>;
-+			ranges;
-+			#address-cells = <1>;
-+			#size-cells = <1>;
-+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_9>,
-+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_9>;
-+			clock-names = "pclk", "ipclk";
-+			samsung,sysreg = <&sysreg_peric0 0x1014>;
-+			samsung,mode = <USI_MODE_I2C>;
-+			status = "disabled";
-+
-+			hsi2c_4: i2c@10590000 {
-+				compatible = "samsung,exynosautov9-hsi2c";
-+				reg = <0x10590000 0xc0>;
-+				interrupts = <GIC_SPI 403 IRQ_TYPE_LEVEL_HIGH>;
-+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_9>,
-+					 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_9>;
-+				clock-names = "hsi2c", "hsi2c_pclk";
-+				pinctrl-names = "default";
-+				pinctrl-0 = <&hsi2c4_bus>;
-+				#address-cells = <1>;
-+				#size-cells = <0>;
-+				status = "disabled";
-+			};
-+		};
-+
- 		usi_i2c_peric0_3: usi@105c00c0 {
- 			compatible = "samsung,exynos850-usi";
- 			reg = <0x105c00c0 0x20>;

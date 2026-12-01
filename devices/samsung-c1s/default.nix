@@ -87,8 +87,6 @@ in
       USB_DWC3_EXYNOS = yes;
       USB_DWC3_GADGET = yes;
       PHY_EXYNOS5_USBDRD = yes;
-      MFD_SEC_I2C = yes;
-      REGULATOR_S2DOS05 = yes;
       TOUCHSCREEN_S6SY761 = yes;
       I2C_CHARDEV = yes;
       DRM_PANFROST = yes;
