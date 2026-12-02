@@ -92,11 +92,11 @@ in
   };
 
   # Default 3x scaling on 1080x2400 simpledrm panel and ensure VT1 is active for Phosh
-  services.xserver.desktopManager.phosh.phocConfig = lib.mkDefault ''
+  services.desktopManager.phosh.phocConfig = lib.mkDefault ''
     [output:Unknown-1]
     scale = 3
   '';
-  systemd.services.phosh = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
+  systemd.services.phosh = lib.mkIf config.services.desktopManager.phosh.enable {
     serviceConfig.ExecStartPre = "+${pkgs.kbd}/bin/chvt 1";
   };
 
