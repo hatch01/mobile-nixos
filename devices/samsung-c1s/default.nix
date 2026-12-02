@@ -102,7 +102,7 @@ in
       {
         settings."mobi/phosh/osk" = {
           # simpledrm reports 0mm physical size, which squashes auto-portrait scaling
-          scaling = [ ];
+          scaling = lib.gvariant.mkEmptyArray lib.gvariant.type.string;
           # gpio-keys (power/volume) must not suppress the on-screen keyboard
           ignore-hw-keyboards = true;
         };
