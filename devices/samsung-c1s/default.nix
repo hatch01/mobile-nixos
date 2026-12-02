@@ -155,9 +155,9 @@ in
       MODULES = yes;
       MODULE_UNLOAD = yes;
       DRM_PANFROST = module;
-      # lk3rd 2.3 overrides /chosen/bootargs; extend it in-kernel so clocks/PDs stay up
-      CMDLINE = freeform ''"console=tty0 clk_ignore_unused pd_ignore_unused exynos_pm_domains.tzpc_smc=0"'';
-      CMDLINE_EXTEND = yes;
+      # lk3rd 2.3 overrides /chosen/bootargs; force our kernel cmdline so clocks/PDs stay up
+      CMDLINE = freeform ''"console=tty0 vt.global_cursor_default=0 clk_ignore_unused pd_ignore_unused exynos_pm_domains.tzpc_smc=0 loglevel=4 lsm=landlock,yama,bpf"'';
+      CMDLINE_FORCE = yes;
       PREEMPT_VOLUNTARY = lib.mkForce no;
       PREEMPT = lib.mkForce yes;
     })
