@@ -83,6 +83,9 @@ in
   # ModemManager for S5123 cellular modem (SIM / SMS / MMS / calls)
   networking.modemmanager.enable = true;
 
+  # Keep 16 MiB margin on userdata (auto_resize.rb) instead of letting NixOS growPartition expand to 100%
+  boot.growPartition = lib.mkForce false;
+
   # Mainline Exynos 990 suspend/resume is not reliable yet; prevent idle lockups
   systemd.targets = {
     sleep.enable = false;

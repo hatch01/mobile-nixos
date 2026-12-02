@@ -74,9 +74,9 @@ class Tasks::AutoResize < Task
           $logger.info("e2fsck -p returned non-zero, running e2fsck -fy...")
           begin
             System.run_long_running("e2fsck", "-fy", @device)
-          rescue System::CommandError
-            $logger.info("Re-running e2fsck -p after repair...")
-            System.run_long_running("e2fsck", "-p", @device)
+          rescue System::CommandError => e
+            # e2fsck exits with 1/2 when it fixed errors; do not abort boot
+            $logger.warn("e2fsck -fy exited non-zero (#{e.message}), continuing mount...")
           end
         end
       end
