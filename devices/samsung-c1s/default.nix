@@ -72,6 +72,34 @@ in
     rndis = "rndis.usb0";
   };
 
+  # Firmware blobs for onboard Broadcom BCM4375 PCIe Wi-Fi
+  hardware.firmware = [
+    (pkgs.callPackage ./firmware { })
+  ];
+
+  # Keep panfrost blacklisted at boot so we can test `modprobe panfrost` safely over SSH
+  boot.blacklistedKernelModules = [ "panfrost" ];
+
+  # ModemManager for S5123 cellular modem (SIM / SMS / MMS / calls)
+  networking.modemmanager.enable = true;
+
+  # Mainline Exynos 990 suspend/resume is not reliable yet; prevent idle lockups
+  systemd.targets = {
+    sleep.enable = false;
+    suspend.enable = false;
+    hibernate.enable = false;
+    hybrid-sleep.enable = false;
+  };
+
+  # Default 3x scaling on 1080x2400 simpledrm panel and ensure VT1 is active for Phosh
+  services.xserver.desktopManager.phosh.phocConfig = lib.mkDefault ''
+    [output:Unknown-1]
+    scale = 3
+  '';
+  systemd.services.phosh = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
+    serviceConfig.ExecStartPre = "+${pkgs.kbd}/bin/chvt 1";
+  };
+
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
     description = "Bind Samsung s6sy761 touchscreen if deferred";
@@ -84,6 +112,24 @@ in
     script = ''
       if [ -e /sys/bus/i2c/devices/0-0048 ] && [ ! -e /sys/bus/i2c/devices/0-0048/driver ]; then
         echo 0-0048 > /sys/bus/i2c/drivers/s6sy761/bind || true
+      fi
+    '';
+  };
+
+  # Built-in brcmfmac probes in stage-1 before /lib/firmware is mounted; rebind in stage-2
+  systemd.services.c1s-wifi-rebind = {
+    description = "Rebind Broadcom BCM4375 PCIe Wi-Fi once stage-2 firmware is available";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "network-pre.target" "NetworkManager.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      if [ -e /sys/bus/pci/devices/0000:01:00.0 ] && [ ! -d /sys/class/net/wlp1s0 ]; then
+        echo 0000:01:00.0 > /sys/bus/pci/drivers/brcmfmac/unbind 2>/dev/null || true
+        sleep 1
+        echo 0000:01:00.0 > /sys/bus/pci/drivers/brcmfmac/bind || true
       fi
     '';
   };
@@ -106,7 +152,9 @@ in
       PHY_EXYNOS5_USBDRD = yes;
       TOUCHSCREEN_S6SY761 = yes;
       I2C_CHARDEV = yes;
-      DRM_PANFROST = yes;
+      MODULES = yes;
+      MODULE_UNLOAD = yes;
+      DRM_PANFROST = module;
       PREEMPT_VOLUNTARY = lib.mkForce no;
       PREEMPT = lib.mkForce yes;
     })

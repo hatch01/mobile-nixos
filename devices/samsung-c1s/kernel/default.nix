@@ -16,9 +16,10 @@ mobile-nixos.kernel-builder {
 
   patches = [
     ./0001-arm64-dts-exynos990-c1s-ufs-usb-gpu-touch-reboot.patch
+    ./0002-brcmfmac-bcm4375-pcie-exynos990.patch
   ];
 
-  isModular = false;
+  isModular = true;
   isCompressed = "gz";
   enableForceLogoPatch = false;
   enableCenteredLinuxLogo = false;
