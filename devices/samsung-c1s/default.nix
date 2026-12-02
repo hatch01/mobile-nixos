@@ -117,6 +117,10 @@ in
       QT_IM_MODULE = lib.mkForce "wayland";
     };
   };
+  environment.sessionVariables = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
+    GTK_IM_MODULE = lib.mkForce "wayland";
+    QT_IM_MODULE = lib.mkForce "wayland";
+  };
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
