@@ -90,8 +90,9 @@ in
 
   mobile.kernel.structuredConfig = [
     (helpers: with helpers; {
-      FB_SIMPLE = yes;
-      DRM_SIMPLEDRM = no;
+      FB_SIMPLE = no;
+      DRM_SIMPLEDRM = yes;
+      DRM_FBDEV_EMULATION = yes;
       FRAMEBUFFER_CONSOLE = yes;
       SCSI_UFSHCD = yes;
       SCSI_UFSHCD_PLATFORM = yes;
