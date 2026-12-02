@@ -120,7 +120,7 @@ in
       QT_IM_MODULE = lib.mkForce "wayland";
     };
   };
-  environment.sessionVariables = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
+  environment.variables = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
     GTK_IM_MODULE = lib.mkForce "wayland";
     QT_IM_MODULE = lib.mkForce "wayland";
   };
