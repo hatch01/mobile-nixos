@@ -91,16 +91,34 @@ in
     hybrid-sleep.enable = false;
   };
 
-  # Default 3x scaling on 1080x2400 simpledrm panel and ensure VT1 is active for Phosh
+  # Default 3x scaling on 1080x2400 simpledrm panel, VT1 activation, and working Stevia OSK
   services.xserver.desktopManager.phosh.phocConfig = lib.mkDefault ''
     [output:Unknown-1]
     scale = 3
   '';
+  programs.dconf = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
+    enable = true;
+    profiles.user.databases = [
+      {
+        settings."mobi/phosh/osk" = {
+          # simpledrm reports 0mm physical size, which squashes auto-portrait scaling
+          scaling = [ ];
+          # gpio-keys (power/volume) must not suppress the on-screen keyboard
+          ignore-hw-keyboards = true;
+        };
+      }
+    ];
+  };
   systemd.services.phosh = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
     serviceConfig.ExecStartPre = "+${pkgs.kbd}/bin/chvt 1";
+    # Use native Wayland text-input-v3 so Stevia shows/hides automatically on text focus
+    environment = {
+      GTK_IM_MODULE = lib.mkForce "wayland";
+      QT_IM_MODULE = lib.mkForce "wayland";
+    };
   };
 
-  # Ensure s6sy761 binds even if fw_devlink deferred 0-0048 on pmic-1 at early boot
+  # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
     description = "Bind Samsung s6sy761 touchscreen if deferred";
     wantedBy = [ "multi-user.target" ];
@@ -110,9 +128,11 @@ in
       RemainAfterExit = true;
     };
     script = ''
-      if [ -e /sys/bus/i2c/devices/0-0048 ] && [ ! -e /sys/bus/i2c/devices/0-0048/driver ]; then
-        echo 0-0048 > /sys/bus/i2c/drivers/s6sy761/bind || true
-      fi
+      for dev in 0-0048 1-0048; do
+        if [ -e "/sys/bus/i2c/devices/$dev" ] && [ ! -e "/sys/bus/i2c/devices/$dev/driver" ]; then
+          echo "$dev" > /sys/bus/i2c/drivers/s6sy761/bind || true
+        fi
+      done
     '';
   };
 
