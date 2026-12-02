@@ -1,11 +1,97 @@
---- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts
-+++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts
-@@ -129,3 +129,101 @@
- &usbdrd_phy {
- 	status = "okay";
- };
+--- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-02 20:38:55.307309446 +0100
++++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-02 20:38:55.309309606 +0100
+@@ -10,6 +10,7 @@
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/input/input.h>
+ #include <dt-bindings/interrupt-controller/irq.h>
++#include <dt-bindings/usb/pd.h>
+ 
+ / {
+ 	model = "Samsung Galaxy Note20";
+@@ -18,6 +19,12 @@
+ 	#address-cells = <2>;
+ 	#size-cells = <2>;
+ 
++	aliases {
++		spi0 = &spi_16;
++		i2c0 = &hsi2c_7;
++		i2c1 = &hsi2c_15;
++	};
 +
-+/ {
+ 	chosen {
+ 		#address-cells = <2>;
+ 		#size-cells = <2>;
+@@ -44,6 +51,12 @@
+ 		      <0x8 0x80000000 0x1 0x7ec00000>;
+ 	};
+ 
++	battery: battery {
++		compatible = "simple-battery";
++		voltage-max-design-microvolt = <4200000>;
++		charge-full-design-microamp-hours = <4300000>;
++	};
++
+ 	/* TODO: Remove this once PMIC is implemented */
+ 	reg_dummy: regulator-0 {
+ 		compatible = "regulator-fixed";
+@@ -55,11 +68,52 @@
+ 		#size-cells = <2>;
+ 		ranges;
+ 
++		/* hypervisor code: the kernel runs at EL1 under it */
++		el2_code: el2-code@c1400000 {
++			reg = <0 0xc1400000 0 0x200000>;
++			no-map;
++		};
++
++		s2mpu_table: s2mpu@c1800000 {
++			reg = <0 0xc1800000 0 0x300000>;
++			no-map;
++		};
++
++		seclog: seclog@c3000000 {
++			reg = <0 0xc3000000 0 0x80000>;
++			no-map;
++		};
++
++		cp_rmem_2: modem@d0000000 {
++			reg = <0 0xd0000000 0 0x4000000>;
++			no-map;
++		};
++
++		dss_low: debug@eb308000 {
++			reg = <0 0xeb308000 0 0x200a000>;
++			no-map;
++		};
++
++		cp_rmem: modem@f0000000 {
++			reg = <0 0xf0000000 0 0x800000>;
++			no-map;
++		};
++
+ 		cont_splash_mem: framebuffer@f1000000 {
+ 			reg = <0 0xf1000000 0 0x13c6800>;
+ 			no-map;
+ 		};
+ 
++		abox_pci_rmem: audio@f4200000 {
++			reg = <0 0xf4200000 0 0x800000>;
++			no-map;
++		};
++
++		cp_msi_rmem: modem-msi@f6200000 {
++			reg = <0 0xf6200000 0 0x1000>;
++			no-map;
++		};
++
+ 		abox_reserved: audio@f7fb0000 {
+ 			reg = <0 0xf7fb0000 0 0x2a50000>;
+ 			no-map;
+@@ -91,6 +145,34 @@
+ 			gpios = <&gpa0 3 GPIO_ACTIVE_LOW>;
+ 		};
+ 	};
++
 +	ufs_vcc_reg: regulator-ufs-vcc {
 +		compatible = "regulator-fixed";
 +		regulator-name = "ufs-vcc";
@@ -14,16 +100,72 @@
 +		regulator-boot-on;
 +		regulator-always-on;
 +	};
-+};
 +
-+&pinctrl_alive {
++	wlan_en: regulator-wlan-en {
++		compatible = "regulator-fixed";
++		regulator-name = "wlan-en";
++		gpio = <&gpb0 4 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		pinctrl-names = "default";
++		pinctrl-0 = <&wlan_en_pins>;
++		startup-delay-us = <50000>;
++	};
++
++	motor_vdd_reg: regulator-motor-vdd {
++		compatible = "regulator-fixed";
++		regulator-name = "vdd-motor";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		gpio = <&gpm27 0 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++	};
+ };
+ 
+ &oscclk {
+@@ -118,6 +200,39 @@
+ 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+ 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+ 	};
++
 +	pmic_irq: pmic-irq-pins {
 +		samsung,pins = "gpa0-1";
 +		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
 +		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
 +		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV4>;
 +	};
++
++	pmic_int: pmic-int-pins {
++		samsung,pins = "gpa1-6";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++	};
 +};
++
++&pinctrl_peric0 {
++	vib_pwm: vib-pwm-pins {
++		samsung,pins = "gpp4-5";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
++	};
++};
++
++&pinctrl_peric1 {
++	wlan_en_pins: wlan-en-pins {
++		samsung,pins = "gpb0-4";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
++		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV4>;
++		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
++		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
++	};
+ };
+ 
+ &usbdrd {
+@@ -129,3 +244,186 @@
+ &usbdrd_phy {
+ 	status = "okay";
+ };
 +
 +&acpm_ipc {
 +	pmic-1 {
@@ -65,10 +207,115 @@
 +	maximum-speed = "high-speed";
 +};
 +
++/* Mali-G77 MP11 (panfrost is built as a blacklisted module for safe live testing) */
 +&gpu {
 +	status = "okay";
 +};
 +
++/* MAX77705: PMIC top, USB-C PD, fuel gauge, charger, haptic (hsi2c_7) */
++&usi_i2c_peric0_3 {
++	status = "okay";
++};
++
++&hsi2c_7 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	usbc@25 {
++		compatible = "maxim,max77705-usbc";
++		reg = <0x25>;
++		interrupt-parent = <&max77705>;
++		interrupts = <3>;
++
++		connector {
++			compatible = "usb-c-connector";
++			power-role = "dual";
++			data-role = "dual";
++			try-power-role = "sink";
++			op-sink-microwatt = <15000000>;
++			sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
++				     PDO_FIXED(9000, 1670, 0)>;
++		};
++	};
++
++	fuel-gauge@36 {
++		compatible = "maxim,max77705-battery";
++		reg = <0x36>;
++		power-supplies = <&max77705_charger>;
++		shunt-resistor-micro-ohms = <5000>;
++		interrupt-parent = <&max77705>;
++		interrupts = <2>;
++	};
++
++	max77705: pmic@66 {
++		compatible = "maxim,max77705";
++		reg = <0x66>;
++		interrupts-extended = <&gpa1 6 IRQ_TYPE_LEVEL_LOW>;
++		interrupt-controller;
++		#interrupt-cells = <1>;
++		pinctrl-0 = <&pmic_int>;
++		pinctrl-names = "default";
++
++		haptic {
++			compatible = "maxim,max77705-haptic";
++			haptic-supply = <&motor_vdd_reg>;
++			pwms = <&pwm 1 39062 0>;
++			maxim,min-magnitude-percent = <50>;
++			maxim,min-on-ms = <15>;
++		};
++	};
++
++	max77705_charger: charger@69 {
++		compatible = "maxim,max77705-charger";
++		reg = <0x69>;
++		monitored-battery = <&battery>;
++		maxim,wcin-current-limit-microamp = <1000000>;
++		interrupt-parent = <&max77705>;
++		interrupts = <0>;
++	};
++};
++
++&pwm {
++	samsung,pwm-outputs = <1>;
++	pinctrl-0 = <&vib_pwm>;
++	pinctrl-names = "default";
++	status = "okay";
++};
++
++/* BCM4375 PCIe Wi-Fi */
++&pcie_0 {
++	reset-gpios = <&gpf0 1 GPIO_ACTIVE_LOW>;
++	vpcie-supply = <&wlan_en>;
++	dma-ranges = <0x02000000 0x0 0x0 0x0 0x1 0x0>;
++	samsung,s2mpu = <24 1>;
++	status = "okay";
++};
++
++/* Exynos Modem 5123 (S5123) boot SPI + Gen4 PCIe link */
++&usi_spi16 {
++	status = "okay";
++};
++
++&spi_16 {
++	status = "okay";
++
++	cpboot@0 {
++		compatible = "samsung,s5123-boot-spi";
++		reg = <0>;
++		spi-max-frequency = <2166667>;
++	};
++};
++
++&pcie_1 {
++	reset-gpios = <&gpf3 1 GPIO_ACTIVE_LOW>;
++	memory-region = <&cp_rmem>, <&cp_rmem_2>, <&cp_msi_rmem>, <&abox_pci_rmem>;
++	memory-region-names = "ipc", "pktproc", "msi", "abox-pci";
++	samsung,s2mpu = <25 0>;
++	samsung,s2mpu-mmio = <0x155a0000 0x1000>;
++	status = "okay";
++};
++
++/* Samsung s6sy761 touchscreen */
 +&usi_i2c_peric1_7 {
 +	status = "okay";
 +};
