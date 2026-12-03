@@ -90,6 +90,9 @@ in
   # Keep 16 MiB margin on userdata (auto_resize.rb) instead of letting NixOS growPartition expand to 100%
   boot.growPartition = lib.mkForce false;
 
+  # Use schedutil instead of performance so the 8 Exynos 990 cores scale down to 442-546 MHz at idle
+  powerManagement.cpuFreqGovernor = lib.mkDefault "schedutil";
+
   # Mainline Exynos 990 suspend/resume is not reliable yet; prevent idle lockups
   systemd.targets = {
     sleep.enable = false;
