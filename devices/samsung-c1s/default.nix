@@ -22,6 +22,7 @@ let
       (pkgs.callPackage ./ucm2 { })
     ];
   };
+  c1sModem = pkgs.callPackage ./modem { };
 in
 {
   mobile.device.name = "samsung-c1s";
@@ -212,6 +213,24 @@ in
         fi
       fi
     '';
+  };
+
+  # Boot Samsung S5123 5G modem (GPIO + SPI16 + PCIe Gen4 + UDL) and run SIPC5 <-> AT/rmnet0 daemon
+  systemd.services.c1s-s5123-modem = {
+    description = "Samsung S5123 5G modem boot and SIPC5 <-> AT/rmnet0 bridge";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "c1s-efs-import.service" "ModemManager.service" ];
+    requires = [ "c1s-efs-import.service" ];
+    path = [ c1sModem pkgs.libgpiod pkgs.iproute2 pkgs.coreutils ];
+    unitConfig = {
+      ConditionPathExists = "/root/modem-private/nv_data.bin";
+    };
+    serviceConfig = {
+      ExecStartPre = "${c1sModem}/bin/s5123-boot";
+      ExecStart = "${c1sModem}/bin/s5123-cpd";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
   };
 
   mobile.kernel.structuredConfig = [
