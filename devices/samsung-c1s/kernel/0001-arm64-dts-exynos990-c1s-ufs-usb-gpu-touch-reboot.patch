@@ -1,5 +1,5 @@
---- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 10:02:57.653841650 +0100
-+++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 10:02:57.678504030 +0100
+--- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 11:59:20.028296674 +0100
++++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 11:59:20.053367226 +0100
 @@ -10,6 +10,7 @@
  #include <dt-bindings/gpio/gpio.h>
  #include <dt-bindings/input/input.h>
@@ -8,7 +8,7 @@
  
  / {
  	model = "Samsung Galaxy Note20";
-@@ -18,6 +19,12 @@
+@@ -18,6 +19,13 @@
  	#address-cells = <2>;
  	#size-cells = <2>;
  
@@ -16,12 +16,13 @@
 +		spi0 = &spi_16;
 +		i2c0 = &hsi2c_7;
 +		i2c1 = &hsi2c_15;
++		i2c2 = &hsi2c_31;
 +	};
 +
  	chosen {
  		#address-cells = <2>;
  		#size-cells = <2>;
-@@ -44,6 +51,12 @@
+@@ -44,6 +52,12 @@
  		      <0x8 0x80000000 0x1 0x7ec00000>;
  	};
  
@@ -34,7 +35,7 @@
  	/* TODO: Remove this once PMIC is implemented */
  	reg_dummy: regulator-0 {
  		compatible = "regulator-fixed";
-@@ -55,11 +68,52 @@
+@@ -55,11 +69,52 @@
  		#size-cells = <2>;
  		ranges;
  
@@ -87,7 +88,7 @@
  		abox_reserved: audio@f7fb0000 {
  			reg = <0 0xf7fb0000 0 0x2a50000>;
  			no-map;
-@@ -91,6 +145,34 @@
+@@ -91,6 +146,34 @@
  			gpios = <&gpa0 3 GPIO_ACTIVE_LOW>;
  		};
  	};
@@ -122,7 +123,7 @@
  };
  
  &oscclk {
-@@ -118,6 +200,39 @@
+@@ -118,6 +201,55 @@
  		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
  		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
  	};
@@ -151,6 +152,22 @@
 +};
 +
 +&pinctrl_peric1 {
++	spk_amp_reset: spk-amp-reset-pins {
++		samsung,pins = "gpb2-5";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
++		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
++	};
++
++	rcv_amp_reset: rcv-amp-reset-pins {
++		samsung,pins = "gpb2-4";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
++		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
++	};
++
 +	wlan_en_pins: wlan-en-pins {
 +		samsung,pins = "gpb0-4";
 +		samsung,pin-function = <EXYNOS_PIN_FUNC_OUTPUT>;
@@ -162,7 +179,7 @@
  };
  
  &usbdrd {
-@@ -129,3 +244,191 @@
+@@ -129,3 +261,274 @@
  &usbdrd_phy {
  	status = "okay";
  };
@@ -353,4 +370,87 @@
 +
 +&watchdog_cl2 {
 +	status = "disabled";
++};
++
++&pinctrl_cmgp {
++	amp_irq: amp-irq-pins {
++		samsung,pins = "gpm24-0";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
++	};
++};
++
++/* Dual CS35L40 speaker amps on hsi2c_31 (bottom @0x40, earpiece @0x41) */
++&usi_i2c_peric0_15 {
++	status = "okay";
++};
++
++&hsi2c_31 {
++	clock-frequency = <400000>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&hsi2c31_bus &amp_irq>;
++	status = "okay";
++
++	spk_amp: amplifier@40 {
++		compatible = "cirrus,cs35l40";
++		reg = <0x40>;
++		#sound-dai-cells = <1>;
++		sound-name-prefix = "SPK";
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&spk_amp_reset>;
++		reset-gpios = <&gpb2 5 GPIO_ACTIVE_HIGH>;
++		interrupts-extended = <&gpm24 0 IRQ_TYPE_LEVEL_LOW>;
++
++		cirrus,boost-type = <0>;
++		cirrus,boost-peak-milliamp = <4100>;
++		cirrus,boost-ind-nanohenry = <1000>;
++		cirrus,boost-cap-microfarad = <15>;
++		cirrus,asp-sdout-hiz = <3>;
++	};
++
++	rcv_amp: amplifier@41 {
++		compatible = "cirrus,cs35l40";
++		reg = <0x41>;
++		#sound-dai-cells = <1>;
++		sound-name-prefix = "RCV";
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&rcv_amp_reset>;
++		reset-gpios = <&gpb2 4 GPIO_ACTIVE_HIGH>;
++		interrupts-extended = <&gpm24 0 IRQ_TYPE_LEVEL_LOW>;
++
++		cirrus,boost-type = <0>;
++		cirrus,boost-peak-milliamp = <4100>;
++		cirrus,boost-ind-nanohenry = <1000>;
++		cirrus,boost-cap-microfarad = <15>;
++		cirrus,asp-sdout-hiz = <3>;
++	};
++};
++
++&abox {
++	memory-region = <&abox_reserved>, <&abox_pci_rmem>;
++	memory-region-names = "fw", "pci";
++	pinctrl-names = "active", "idle", "pci";
++	pinctrl-0 = <&aud_i2s2_bus>;
++	pinctrl-1 = <&aud_i2s2_idle>;
++	pinctrl-2 = <&aud_i2s2_bus>, <&aud_i2s4_pci>;
++	status = "okay";
++};
++
++&vts_slif {
++	pinctrl-names = "default", "idle";
++	pinctrl-0 = <&dmic_bus_clk>, <&dmic_pdm>, <&dmic_bus_clk1>, <&dmic_pdm1_bus>;
++	pinctrl-1 = <&dmic_bus_clk_idle>, <&dmic_pdm_idle>,
++		    <&dmic_bus_clk1_idle>, <&dmic_pdm1_idle>;
++	status = "okay";
++};
++
++/ {
++	sound {
++		compatible = "samsung,r8s-audio";
++		samsung,audio-cpu = <&abox>;
++		samsung,speaker-amps = <&rcv_amp>, <&spk_amp>;
++		samsung,mic-codec = <&vts_slif>;
++	};
 +};
