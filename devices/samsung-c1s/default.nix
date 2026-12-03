@@ -15,6 +15,13 @@ let
       }
     else
       pkgs;
+  c1sUcm2 = pkgs.symlinkJoin {
+    name = "samsung-c1s-alsa-ucm2-merged";
+    paths = [
+      pkgs.alsa-ucm-conf
+      (pkgs.callPackage ./ucm2 { })
+    ];
+  };
 in
 {
   mobile.device.name = "samsung-c1s";
@@ -124,12 +131,19 @@ in
     {
       # Force GTK4 apps to render via Panfrost OpenGL ES instead of CPU lavapipe Vulkan
       GSK_RENDERER = "ngl";
+      # Expose S20FE (ABOX + CS35L40 + VTS_SLIF) ALSA UCM2 profile (Speaker, Earpiece, Mic) to PipeWire
+      ALSA_CONFIG_UCM2 = "${c1sUcm2}/share/alsa/ucm2";
     }
     (lib.mkIf config.services.xserver.desktopManager.phosh.enable {
       GTK_IM_MODULE = lib.mkForce "wayland";
       QT_IM_MODULE = lib.mkForce "wayland";
     })
   ];
+
+  # Ensure systemd user services (PipeWire / WirePlumber) also see ALSA_CONFIG_UCM2
+  systemd.user.extraConfig = ''
+    DefaultEnvironment="ALSA_CONFIG_UCM2=${c1sUcm2}/share/alsa/ucm2"
+  '';
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
@@ -163,6 +177,38 @@ in
         echo 0000:01:00.0 > /sys/bus/pci/drivers/brcmfmac/unbind 2>/dev/null || true
         sleep 1
         echo 0000:01:00.0 > /sys/bus/pci/drivers/brcmfmac/bind || true
+      fi
+    '';
+  };
+
+  # Read-only extraction of modem NV data from Samsung EFS partition (never mounted or written)
+  systemd.services.c1s-efs-import = {
+    description = "Import verified S5123 modem NV data from EFS (read-only)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "local-fs.target" ];
+    path = [ pkgs.util-linux pkgs.e2fsprogs pkgs.coreutils ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      EFS=/dev/disk/by-partlabel/efs
+      [ -b "$EFS" ] || exit 0
+      blockdev --setro "$(readlink -f "$EFS")" 2>/dev/null || true
+      P=/root/modem-private
+      if [ ! -s "$P/nv_data.bin" ]; then
+        umask 077
+        mkdir -p "$P"
+        N="$P/.nv_data.bin.new"
+        rm -f "$N"
+        debugfs -R "dump /nv_data.bin $N" "$EFS" >/dev/null 2>&1 || true
+        W=$(debugfs -R "cat /nv_data.bin.md5" "$EFS" 2>/dev/null | tr -d '\n\r ' | tr A-F a-f)
+        H=$( { cat "$N" 2>/dev/null; printf Samsung_Android_RIL; } | md5sum | cut -c1-32 )
+        if [ -s "$N" ] && [ "''${#W}" = 32 ] && [ "$H" = "$W" ]; then
+          mv "$N" "$P/nv_data.bin"
+        else
+          rm -f "$N"
+        fi
       fi
     '';
   };
