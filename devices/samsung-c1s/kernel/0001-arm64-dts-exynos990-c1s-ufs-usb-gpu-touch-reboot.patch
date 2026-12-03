@@ -1,5 +1,5 @@
---- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-02 20:38:55.307309446 +0100
-+++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-02 20:38:55.309309606 +0100
+--- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 10:02:57.653841650 +0100
++++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 10:02:57.678504030 +0100
 @@ -10,6 +10,7 @@
  #include <dt-bindings/gpio/gpio.h>
  #include <dt-bindings/input/input.h>
@@ -162,7 +162,7 @@
  };
  
  &usbdrd {
-@@ -129,3 +244,186 @@
+@@ -129,3 +244,191 @@
  &usbdrd_phy {
  	status = "okay";
  };
@@ -207,7 +207,12 @@
 +	maximum-speed = "high-speed";
 +};
 +
-+/* Mali-G77 MP11 (panfrost is built as a blacklisted module for safe live testing) */
++/* DECON0 handover KMS: hardware page flips + VSync + PSR on S-Boot pipeline */
++&decon0 {
++	status = "okay";
++};
++
++/* Mali-G77 MP11 (Panfrost) */
 +&gpu {
 +	status = "okay";
 +};

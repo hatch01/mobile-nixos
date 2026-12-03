@@ -77,9 +77,6 @@ in
     (pkgs.callPackage ./firmware { })
   ];
 
-  # Keep panfrost blacklisted at boot so we can test `modprobe panfrost` safely over SSH
-  boot.blacklistedKernelModules = [ "panfrost" ];
-
   # ModemManager for S5123 cellular modem (SIM / SMS / MMS / calls)
   networking.modemmanager.enable = true;
 
@@ -94,8 +91,11 @@ in
     hybrid-sleep.enable = false;
   };
 
-  # Default 3x scaling on 1080x2400 simpledrm panel, VT1 activation, and working Stevia OSK
+  # Default 3x scaling on 1080x2400 panel (DECON0 DSI-1 or simpledrm Unknown-1), VT1 activation, and working Stevia OSK
   services.xserver.desktopManager.phosh.phocConfig = lib.mkDefault ''
+    [output:DSI-1]
+    scale = 3
+
     [output:Unknown-1]
     scale = 3
   '';
@@ -181,7 +181,7 @@ in
       I2C_CHARDEV = yes;
       MODULES = yes;
       MODULE_UNLOAD = yes;
-      DRM_PANFROST = module;
+      DRM_PANFROST = yes;
       # lk3rd 2.3 overrides /chosen/bootargs; force our kernel cmdline so clocks/PDs stay up
       CMDLINE = freeform ''"console=tty0 vt.global_cursor_default=0 clk_ignore_unused pd_ignore_unused exynos_pm_domains.tzpc_smc=0 loglevel=4 lsm=landlock,yama,bpf"'';
       CMDLINE_FORCE = yes;

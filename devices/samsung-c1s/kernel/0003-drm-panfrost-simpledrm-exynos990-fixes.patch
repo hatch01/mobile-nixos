@@ -1,6 +1,15 @@
---- a/drivers/gpu/drm/panfrost/panfrost_drv.c
-+++ b/drivers/gpu/drm/panfrost/panfrost_drv.c
-@@ -1145,7 +1145,6 @@ static const struct panfrost_compatible exynos990_data = {
+--- a/drivers/gpu/drm/panfrost/panfrost_drv.c	2026-12-03 10:02:57.694844022 +0100
++++ b/drivers/gpu/drm/panfrost/panfrost_drv.c	2026-12-03 10:02:57.725387029 +0100
+@@ -995,6 +995,8 @@
+ 	pm_runtime_enable(pfdev->base.dev);
+ 	pm_runtime_set_autosuspend_delay(pfdev->base.dev, 50); /* ~3 frames */
+ 	pm_runtime_use_autosuspend(pfdev->base.dev);
++	if (of_device_is_compatible(pfdev->base.dev->of_node, "samsung,exynos990-mali"))
++		pm_runtime_forbid(pfdev->base.dev);
+ 
+ 	/*
+ 	 * Register the DRM device with the core and the connectors with
+@@ -1145,7 +1147,6 @@
  	.supply_names = NULL,
  	.num_pm_domains = 1,
  	.pm_domain_names = NULL,
@@ -8,8 +17,8 @@
  	/*
  	 * Mesa drives Valhall v9 but knows only the Mali-G57 (product 0x9001)
  	 * of it; the G77 has the same instruction set, job manager and tiler.
---- a/drivers/gpu/drm/sysfb/simpledrm.c
-+++ b/drivers/gpu/drm/sysfb/simpledrm.c
+--- a/drivers/gpu/drm/sysfb/simpledrm.c	2026-12-03 10:02:57.698844254 +0100
++++ b/drivers/gpu/drm/sysfb/simpledrm.c	2026-12-03 10:02:57.708145753 +0100
 @@ -2,6 +2,7 @@
  
  #include <linux/aperture.h>
@@ -18,7 +27,7 @@
  #include <linux/minmax.h>
  #include <linux/of_address.h>
  #include <linux/of_clk.h>
-@@ -903,6 +904,10 @@ static int simpledrm_probe(struct platform_device *pdev)
+@@ -903,6 +904,10 @@
  	struct drm_device *dev;
  	int ret;
  
