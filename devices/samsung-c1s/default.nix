@@ -189,12 +189,12 @@ in
       MODULE_UNLOAD = yes;
       DRM_PANFROST = yes;
       # lk3rd 2.3 overrides /chosen/bootargs; force our kernel cmdline so clocks/PDs stay up,
-      # reserve 160M CMA below 4 GiB for DECON0 32-bit scanout, and allow 128K SPI transfers for S5123 boot
-      CMDLINE = freeform ''"console=tty0 vt.global_cursor_default=0 clk_ignore_unused pd_ignore_unused exynos_pm_domains.tzpc_smc=0 cma=160M spidev.bufsiz=131072 loglevel=4 lsm=landlock,yama,bpf"'';
+      # reserve 256M CMA below 4 GiB for DECON0 32-bit scanout, and allow 128K SPI transfers for S5123 boot
+      CMDLINE = freeform ''"console=tty0 vt.global_cursor_default=0 clk_ignore_unused pd_ignore_unused exynos_pm_domains.tzpc_smc=0 cma=256M spidev.bufsiz=131072 loglevel=4 lsm=landlock,yama,bpf"'';
       CMDLINE_FORCE = yes;
       CMA_SIZE_SEL_PERCENTAGE = lib.mkForce no;
       CMA_SIZE_SEL_MBYTES = lib.mkForce yes;
-      CMA_SIZE_MBYTES = lib.mkForce (freeform "160");
+      CMA_SIZE_MBYTES = lib.mkForce (freeform "256");
       PREEMPT_VOLUNTARY = lib.mkForce no;
       PREEMPT = lib.mkForce yes;
     })
