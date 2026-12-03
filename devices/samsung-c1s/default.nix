@@ -120,10 +120,16 @@ in
       QT_IM_MODULE = lib.mkForce "wayland";
     };
   };
-  environment.variables = lib.mkIf config.services.xserver.desktopManager.phosh.enable {
-    GTK_IM_MODULE = lib.mkForce "wayland";
-    QT_IM_MODULE = lib.mkForce "wayland";
-  };
+  environment.variables = lib.mkMerge [
+    {
+      # Force GTK4 apps to render via Panfrost OpenGL ES instead of CPU lavapipe Vulkan
+      GSK_RENDERER = "ngl";
+    }
+    (lib.mkIf config.services.xserver.desktopManager.phosh.enable {
+      GTK_IM_MODULE = lib.mkForce "wayland";
+      QT_IM_MODULE = lib.mkForce "wayland";
+    })
+  ];
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
