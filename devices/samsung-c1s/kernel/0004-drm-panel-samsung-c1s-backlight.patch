@@ -1,0 +1,75 @@
+--- a/drivers/gpu/drm/panel/panel-samsung-ea8079-r8s.c
++++ b/drivers/gpu/drm/panel/panel-samsung-ea8079-r8s.c
+@@ -40,6 +40,7 @@
+ 	struct mutex lock;	/* the command sequences against the backlight */
+ 	bool asleep;		/* SLEEP_IN sent: by us, or by a kernel that kexec'd us (S-Boot leaves it awake) */
+ 	bool display_on;
++	bool is_c1s;
+ };
+ 
+ static inline struct r8s_panel *to_r8s(struct drm_panel *panel)
+@@ -124,7 +125,7 @@
+ 	unsigned int got_in;
+ 
+ 	guard(mutex)(&rp->lock);
+-	if (!rp->asleep)
++	if (!rp->asleep || rp->is_c1s)
+ 		return 0;
+ 
+ 	memcpy(&pps, r8s_pps, sizeof(pps));
+@@ -227,6 +228,8 @@
+ 	struct mipi_dsi_multi_context ctx = { .dsi = rp->dsi };
+ 
+ 	guard(mutex)(&rp->lock);
++	if (rp->is_c1s)
++		return 0;
+ 	/* exit-seq */
+ 	exynos990_decon_hold_frames(rp->dsi->host, true);
+ 	key1_on(&ctx);
+@@ -258,9 +261,27 @@
+ 	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+ };
+ 
++static const struct drm_display_mode c1s_mode = {
++	/* Galaxy Note 20 5G (c1s): 1080x2400 @ 60 Hz AMOLED command mode */
++	.clock = 1086 * 2419 * 60 / 1000,
++	.hdisplay = 1080,
++	.hsync_start = 1080 + 2,
++	.hsync_end = 1080 + 2 + 2,
++	.htotal = 1080 + 2 + 2 + 2,
++	.vdisplay = 2400,
++	.vsync_start = 2400 + 3,
++	.vsync_end = 2400 + 3 + 1,
++	.vtotal = 2400 + 3 + 1 + 15,
++	.width_mm = 70,
++	.height_mm = 156,
++	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
++};
++
+ static int r8s_get_modes(struct drm_panel *panel, struct drm_connector *connector)
+ {
+-	return drm_connector_helper_get_modes_fixed(connector, &r8s_mode);
++	struct r8s_panel *rp = to_r8s(panel);
++
++	return drm_connector_helper_get_modes_fixed(connector, rp->is_c1s ? &c1s_mode : &r8s_mode);
+ }
+ 
+ static const struct drm_panel_funcs r8s_panel_funcs = {
+@@ -306,6 +327,7 @@
+ 		return PTR_ERR(rp);
+ 
+ 	rp->dsi = dsi;
++	rp->is_c1s = (bool)(uintptr_t)of_device_get_match_data(dev);
+ 	rp->asleep = !exynos990_decon_panel_awake(dsi->host);
+ 	rp->display_on = !rp->asleep;
+ 	if (rp->asleep)
+@@ -346,7 +368,8 @@
+ }
+ 
+ static const struct of_device_id r8s_of_match[] = {
+-	{ .compatible = "samsung,ea8079-r8s" },
++	{ .compatible = "samsung,ea8079-r8s", .data = (void *)0 },
++	{ .compatible = "samsung,c1s-panel", .data = (void *)1 },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, r8s_of_match);

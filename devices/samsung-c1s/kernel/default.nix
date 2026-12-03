@@ -18,6 +18,7 @@ mobile-nixos.kernel-builder {
     ./0001-arm64-dts-exynos990-c1s-ufs-usb-gpu-touch-reboot.patch
     ./0002-brcmfmac-bcm4375-pcie-exynos990.patch
     ./0003-drm-panfrost-simpledrm-exynos990-fixes.patch
+    ./0004-drm-panel-samsung-c1s-backlight.patch
   ];
 
   isModular = true;

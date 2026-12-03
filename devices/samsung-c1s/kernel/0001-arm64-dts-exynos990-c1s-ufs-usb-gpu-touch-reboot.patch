@@ -179,7 +179,7 @@
  };
  
  &usbdrd {
-@@ -129,3 +261,282 @@
+@@ -129,3 +261,287 @@
  &usbdrd_phy {
  	status = "okay";
  };
@@ -230,9 +230,14 @@
 +	maximum-speed = "high-speed";
 +};
 +
-+/* DECON0 handover KMS: hardware page flips + VSync + PSR on S-Boot pipeline */
++/* DECON0 handover KMS: hardware page flips + VSync + PSR + OLED backlight on S-Boot pipeline */
 +&decon0 {
 +	status = "okay";
++
++	panel@0 {
++		compatible = "samsung,c1s-panel";
++		reg = <0>;
++	};
 +};
 +
 +/* Mali-G77 MP11 (Panfrost) */
