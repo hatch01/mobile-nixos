@@ -56,6 +56,8 @@ class S5123Cpd:
         self.cops_fmt = 0        # 0=long alpha, 2=numeric
         self.sms_store = {}      # idx -> (tpdu_len, pdu_hex)
         self.sms_next_idx = 1
+        self.cmgs_pending = False
+        self.sms_mr = 1
 
         self.fd_ipc = os.open("/dev/umts_ipc0", os.O_RDWR | os.O_NONBLOCK)
         self.fd_rfs = os.open("/dev/umts_rfs0", os.O_RDWR | os.O_NONBLOCK)
@@ -468,6 +470,11 @@ class S5123Cpd:
             except Exception:
                 pass
             reply()
+        elif u.startswith("AT+CMGS="):
+            self.cmgs_pending = True
+            self.send_at("\r\n> ")
+        elif u == "AT+CSCA?":
+            reply('+CSCA: "+33695000660",145')
         elif u == "AT+CGDCONT?":
             lines = [f'+CGDCONT: {cid},"{pt}","{apn}","",0,0' for cid, (pt, apn) in self.pdp_ctx.items()]
             reply("\r\n".join(lines))
@@ -589,6 +596,24 @@ class S5123Cpd:
             self.log(f"AT UNHANDLED <- {cmd}")
             reply(ok=False)
 
+    def handle_cmgs_pdu(self, pdu_hex):
+        pdu_hex = pdu_hex.strip()
+        self.log(f"AT CMGS PDU ({len(pdu_hex)} hex chars): {pdu_hex[:40]}...")
+        try:
+            pdu = bytes.fromhex(pdu_hex)
+            # If ModemManager used 00 (default SMSC), inject Free Mobile SMSC when on 20815
+            if pdu and pdu[0] == 0x00 and self.plmn == "20815":
+                pdu = bytes.fromhex("07913396050066F0") + pdu[1:]
+            # SIPC5 IpcTxSendSms (0x04/0x01 EXEC): type=1(P2P), msg_type=2(SINGLE), flag=0, len, pdu[]
+            payload = struct.pack("<BBBB", 1, 2, 0, len(pdu)) + pdu
+            self.send_ipc(0x04, 0x01, IPC_TYPE_EXEC, payload)
+            mr = self.sms_mr
+            self.sms_mr = (self.sms_mr + 1) & 0xFF
+            self.send_at(f"\r\n+CMGS: {mr}\r\n\r\nOK\r\n")
+        except Exception as e:
+            self.log(f"CMGS err: {e}")
+            self.send_at("\r\n+CMS ERROR: 500\r\n")
+
     def handle_at_read(self):
         try:
             data = os.read(self.fd_at, 4096)
@@ -597,7 +622,25 @@ class S5123Cpd:
         if not data:
             return
         self.at_buf += data
-        while b"\r" in self.at_buf or b"\n" in self.at_buf:
+        while True:
+            if self.cmgs_pending:
+                # Wait for Ctrl-Z (0x1A) or ESC (0x1B)
+                idx_z = self.at_buf.find(b"\x1a")
+                idx_e = self.at_buf.find(b"\x1b")
+                if idx_e != -1 and (idx_z == -1 or idx_e < idx_z):
+                    self.at_buf = self.at_buf[idx_e + 1 :]
+                    self.cmgs_pending = False
+                    self.send_at("\r\nOK\r\n")
+                    continue
+                if idx_z == -1:
+                    break
+                pdu_hex = self.at_buf[:idx_z].decode("ascii", "ignore")
+                self.at_buf = self.at_buf[idx_z + 1 :]
+                self.cmgs_pending = False
+                self.handle_cmgs_pdu(pdu_hex)
+                continue
+            if b"\r" not in self.at_buf and b"\n" not in self.at_buf:
+                break
             idx_r = self.at_buf.find(b"\r")
             idx_n = self.at_buf.find(b"\n")
             idx = idx_n if idx_r == -1 else (idx_r if idx_n == -1 else min(idx_r, idx_n))
