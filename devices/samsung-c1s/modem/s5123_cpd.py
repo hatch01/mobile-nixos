@@ -53,6 +53,9 @@ class S5123Cpd:
         self.pdp_active = {}  # cid -> {ip, dns1, dns2}
         self.pdp_requested = False
         self.active_call = None  # dict: {dir, state, num}
+        self.cops_fmt = 0        # 0=long alpha, 2=numeric
+        self.sms_store = {}      # idx -> (tpdu_len, pdu_hex)
+        self.sms_next_idx = 1
 
         self.fd_ipc = os.open("/dev/umts_ipc0", os.O_RDWR | os.O_NONBLOCK)
         self.fd_rfs = os.open("/dev/umts_rfs0", os.O_RDWR | os.O_NONBLOCK)
@@ -267,24 +270,23 @@ class S5123Cpd:
                     self.active_call = None
                     self.send_at("\r\nNO CARRIER\r\n")
 
-        # SMS group (0x04) - Incoming SMS (0x04/0x02 on S5123) -> +CMT URC + DeliveryReport (0x04/0x06)
+        # SMS group (0x04) - Incoming SMS (0x04/0x02 on S5123) -> store + +CMTI URC + DeliveryReport (0x04/0x06)
         elif main_c == 0x04:
             self.log(f"IPC SMS 0x04/0x{sub_c:02x} t={typ} l={len(p)} {p[:32].hex()}")
             if sub_c in (0x01, 0x02) and len(p) >= 8:
                 tpid = p[0]
-                # S5123 0x04/0x02: [tpid, type, sim_idx_lo, sim_idx_hi, fmt, max_len, pdu...]
                 pdu_off = 6 if sub_c == 0x02 else 5
                 raw_pdu = p[pdu_off:]
                 if len(raw_pdu) >= 14:
                     smsc_len = raw_pdu[0]
                     tp_start = 1 + smsc_len
-                    # Compute exact GSM-DELIVER TPDU length so ModemManager doesn't choke on trailing zero padding
+                    # GSM-DELIVER layout: MTI(1) OA_len(1) OA_toa(1) OA(ceil(len/2)) PID(1) DCS(1) SCTS(7) UDL(1) UD(...)
                     exact_len = len(raw_pdu)
                     try:
                         oa_len = raw_pdu[tp_start + 1]
                         oa_bytes = (oa_len + 1) // 2
                         dcs_off = tp_start + 3 + oa_bytes + 1
-                        udl_off = dcs_off + 1 + 7  # DCS(1) + SCTS(7)
+                        udl_off = tp_start + 3 + oa_bytes + 1 + 1 + 7
                         dcs = raw_pdu[dcs_off]
                         udl = raw_pdu[udl_off]
                         # GSM 7-bit default alphabet if (dcs & 0x0C) == 0
@@ -292,12 +294,16 @@ class S5123Cpd:
                         calc_len = udl_off + 1 + ud_bytes
                         if tp_start < calc_len <= len(raw_pdu):
                             exact_len = calc_len
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        self.log(f"SMS PDU parse warn: {e}")
                     pdu = raw_pdu[:exact_len]
                     tpdu_len = max(0, len(pdu) - tp_start)
-                    self.log(f"*** INCOMING SMS tpid={tpid} exact_pdu={len(pdu)}B tpdu_len={tpdu_len} ***")
-                    self.send_at(f"\r\n+CMT: ,{tpdu_len}\r\n{pdu.hex().upper()}\r\n")
+                    idx = self.sms_next_idx
+                    self.sms_next_idx += 1
+                    self.sms_store[idx] = (tpdu_len, pdu.hex().upper())
+                    self.log(f"*** INCOMING SMS idx={idx} tpid={tpid} exact_pdu={len(pdu)}B tpdu_len={tpdu_len} ***")
+                    # ModemManager sets AT+CNMI=2,1,... -> expects +CMTI: "ME",<idx> then reads via AT+CMGR=<idx>
+                    self.send_at(f'\r\n+CMTI: "ME",{idx}\r\n')
                 # Acknowledge SMS delivery to network (0x04/0x06 EXEC)
                 self.send_ipc(0x04, 0x06, IPC_TYPE_EXEC, struct.pack("<BHB", 1, 0, tpid))
 
@@ -390,12 +396,21 @@ class S5123Cpd:
                 reply()
         elif u == "AT+COPS?":
             op_name = PLMN_INFO.get(self.plmn, (self.plmn, "free"))[0]
-            reply(f'+COPS: 0,0,"{op_name}",{self.act}')
+            if self.cops_fmt == 2:
+                reply(f'+COPS: 0,2,"{self.plmn}",{self.act}')
+            else:
+                reply(f'+COPS: 0,0,"{op_name}",{self.act}')
         elif u.startswith("AT+COPS="):
             if u == "AT+COPS=?":
                 op_name = PLMN_INFO.get(self.plmn, (self.plmn, "free"))[0]
                 reply(f'+COPS: (2,"{op_name}","{op_name}","{self.plmn}",{self.act})')
             else:
+                parts = u.split("=", 1)[1].split(",")
+                if len(parts) >= 2 and parts[0] == "3":
+                    try:
+                        self.cops_fmt = int(parts[1])
+                    except Exception:
+                        pass
                 reply()
         elif u == "AT+CSQ":
             reply(f"+CSQ: {self.rssi_csq},99")
@@ -432,6 +447,26 @@ class S5123Cpd:
             else:
                 reply()
         elif u.startswith("AT+CMGL"):
+            lines = []
+            for idx, (tlen, phex) in sorted(self.sms_store.items()):
+                lines.append(f"+CMGL: {idx},0,,{tlen}\r\n{phex}")
+            reply("\r\n".join(lines) if lines else None)
+        elif u.startswith("AT+CMGR="):
+            try:
+                idx = int(u.split("=", 1)[1].strip())
+            except Exception:
+                idx = -1
+            if idx in self.sms_store:
+                tlen, phex = self.sms_store[idx]
+                reply(f"+CMGR: 0,,{tlen}\r\n{phex}")
+            else:
+                reply(ok=False)
+        elif u.startswith("AT+CMGD="):
+            try:
+                idx = int(u.split("=", 1)[1].split(",")[0].strip())
+                self.sms_store.pop(idx, None)
+            except Exception:
+                pass
             reply()
         elif u == "AT+CGDCONT?":
             lines = [f'+CGDCONT: {cid},"{pt}","{apn}","",0,0' for cid, (pt, apn) in self.pdp_ctx.items()]
