@@ -1,5 +1,5 @@
---- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 11:59:20.028296674 +0100
-+++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 11:59:20.053367226 +0100
+--- a/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 15:10:30.086937092 +0100
++++ b/arch/arm64/boot/dts/exynos/exynos990-c1s.dts	2026-12-03 15:10:30.114938178 +0100
 @@ -10,6 +10,7 @@
  #include <dt-bindings/gpio/gpio.h>
  #include <dt-bindings/input/input.h>
@@ -179,7 +179,7 @@
  };
  
  &usbdrd {
-@@ -129,3 +261,274 @@
+@@ -129,3 +261,282 @@
  &usbdrd_phy {
  	status = "okay";
  };
@@ -193,6 +193,12 @@
 +		wakeup-source;
 +
 +		regulators {
++			ldo13m: ldo13m {
++				regulator-name = "sub-micbias";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++			};
++
 +			ldo25m: ldo25m {
 +				regulator-name = "tsp_io";
 +				regulator-min-microvolt = <1800000>;
@@ -443,6 +449,8 @@
 +	pinctrl-0 = <&dmic_bus_clk>, <&dmic_pdm>, <&dmic_bus_clk1>, <&dmic_pdm1_bus>;
 +	pinctrl-1 = <&dmic_bus_clk_idle>, <&dmic_pdm_idle>,
 +		    <&dmic_bus_clk1_idle>, <&dmic_pdm1_idle>;
++	mic0-supply = <&ldo13m>;
++	mic1-supply = <&ldo13m>;
 +	status = "okay";
 +};
 +
