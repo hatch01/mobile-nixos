@@ -267,17 +267,36 @@ class S5123Cpd:
                     self.active_call = None
                     self.send_at("\r\nNO CARRIER\r\n")
 
-        # SMS group (0x04) - Incoming SMS (0x04/0x01) -> +CMT URC + DeliveryReport (0x04/0x06)
+        # SMS group (0x04) - Incoming SMS (0x04/0x02 on S5123) -> +CMT URC + DeliveryReport (0x04/0x06)
         elif main_c == 0x04:
             self.log(f"IPC SMS 0x04/0x{sub_c:02x} t={typ} l={len(p)} {p[:32].hex()}")
-            if sub_c == 0x01 and len(p) >= 6:
+            if sub_c in (0x01, 0x02) and len(p) >= 8:
                 tpid = p[0]
-                pdu_len = p[4]
-                pdu = p[5 : 5 + pdu_len] if 5 + pdu_len <= len(p) else p[5:]
-                if pdu:
-                    smsc_len = pdu[0]
-                    tpdu_len = max(0, len(pdu) - 1 - smsc_len)
-                    self.log(f"*** INCOMING SMS tpid={tpid} pdu_len={len(pdu)} tpdu_len={tpdu_len} ***")
+                # S5123 0x04/0x02: [tpid, type, sim_idx_lo, sim_idx_hi, fmt, max_len, pdu...]
+                pdu_off = 6 if sub_c == 0x02 else 5
+                raw_pdu = p[pdu_off:]
+                if len(raw_pdu) >= 14:
+                    smsc_len = raw_pdu[0]
+                    tp_start = 1 + smsc_len
+                    # Compute exact GSM-DELIVER TPDU length so ModemManager doesn't choke on trailing zero padding
+                    exact_len = len(raw_pdu)
+                    try:
+                        oa_len = raw_pdu[tp_start + 1]
+                        oa_bytes = (oa_len + 1) // 2
+                        dcs_off = tp_start + 3 + oa_bytes + 1
+                        udl_off = dcs_off + 1 + 7  # DCS(1) + SCTS(7)
+                        dcs = raw_pdu[dcs_off]
+                        udl = raw_pdu[udl_off]
+                        # GSM 7-bit default alphabet if (dcs & 0x0C) == 0
+                        ud_bytes = (udl * 7 + 7) // 8 if (dcs & 0x0C) == 0 else udl
+                        calc_len = udl_off + 1 + ud_bytes
+                        if tp_start < calc_len <= len(raw_pdu):
+                            exact_len = calc_len
+                    except Exception:
+                        pass
+                    pdu = raw_pdu[:exact_len]
+                    tpdu_len = max(0, len(pdu) - tp_start)
+                    self.log(f"*** INCOMING SMS tpid={tpid} exact_pdu={len(pdu)}B tpdu_len={tpdu_len} ***")
                     self.send_at(f"\r\n+CMT: ,{tpdu_len}\r\n{pdu.hex().upper()}\r\n")
                 # Acknowledge SMS delivery to network (0x04/0x06 EXEC)
                 self.send_ipc(0x04, 0x06, IPC_TYPE_EXEC, struct.pack("<BHB", 1, 0, tpid))
