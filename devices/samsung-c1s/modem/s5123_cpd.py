@@ -263,10 +263,24 @@ class S5123Cpd:
                 self.active_call = {"dir": 1, "state": 4, "num": ""}
                 self.send_at("\r\nRING\r\n")
             elif sub_c == 0x05:  # CALL_STATUS
-                # p[1] or p[2]: state (1=dialing, 2=active, 3=released/idle)
                 if len(p) >= 2 and p[1] in (0, 3):
                     self.active_call = None
                     self.send_at("\r\nNO CARRIER\r\n")
+
+        # SMS group (0x04) - Incoming SMS (0x04/0x01) -> +CMT URC + DeliveryReport (0x04/0x06)
+        elif main_c == 0x04:
+            self.log(f"IPC SMS 0x04/0x{sub_c:02x} t={typ} l={len(p)} {p[:32].hex()}")
+            if sub_c == 0x01 and len(p) >= 6:
+                tpid = p[0]
+                pdu_len = p[4]
+                pdu = p[5 : 5 + pdu_len] if 5 + pdu_len <= len(p) else p[5:]
+                if pdu:
+                    smsc_len = pdu[0]
+                    tpdu_len = max(0, len(pdu) - 1 - smsc_len)
+                    self.log(f"*** INCOMING SMS tpid={tpid} pdu_len={len(pdu)} tpdu_len={tpdu_len} ***")
+                    self.send_at(f"\r\n+CMT: ,{tpdu_len}\r\n{pdu.hex().upper()}\r\n")
+                # Acknowledge SMS delivery to network (0x04/0x06 EXEC)
+                self.send_ipc(0x04, 0x06, IPC_TYPE_EXEC, struct.pack("<BHB", 1, 0, tpid))
 
     def handle_at_cmd(self, line):
         cmd = line.strip()
