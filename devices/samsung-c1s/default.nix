@@ -141,9 +141,7 @@ in
   ];
 
   # Ensure systemd user services (PipeWire / WirePlumber) also see ALSA_CONFIG_UCM2
-  systemd.user.settings.Manager.DefaultEnvironment = {
-    ALSA_CONFIG_UCM2 = "${c1sUcm2}/share/alsa/ucm2";
-  };
+  systemd.user.settings.Manager.DefaultEnvironment = "ALSA_CONFIG_UCM2=${c1sUcm2}/share/alsa/ucm2";
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
