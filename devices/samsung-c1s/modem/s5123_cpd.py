@@ -28,6 +28,7 @@ class S5123Cpd:
         self.running = True
         self.seq = 1
         self.at_buf = b""
+        self.ipc_buf = b""
         self.rfs_rem = 0
         self.rfs_pending = None
 
@@ -54,10 +55,14 @@ class S5123Cpd:
         self.pdp_requested = False
         self.active_call = None  # dict: {dir, state, num}
         self.cops_fmt = 0        # 0=long alpha, 2=numeric
-        self.sms_store = {}      # idx -> (tpdu_len, pdu_hex)
+        self.sms_store = {}      # idx -> (tpdu_len, pdu_hex, status) status: 0=unread, 1=read
         self.sms_next_idx = 1
         self.cmgs_pending = False
         self.sms_mr = 1
+        # Diagnostic: remember every (main,sub) SIPC group we could not map so
+        # a message delivered through an unexpected group is still visible in
+        # the journal (logged once per boot per group to avoid handshake spam).
+        self.seen_groups = set()
 
         self.fd_ipc = os.open("/dev/umts_ipc0", os.O_RDWR | os.O_NONBLOCK)
         self.fd_rfs = os.open("/dev/umts_rfs0", os.O_RDWR | os.O_NONBLOCK)
@@ -188,9 +193,30 @@ class S5123Cpd:
             data = os.read(self.fd_ipc, 4096)
         except OSError:
             return
-        if len(data) < 7:
+        if not data:
             return
-        plen, mseq, aseq, main_c, sub_c, typ = struct.unpack_from("<HBBBBB", data, 0)
+        self.ipc_buf += data
+        # A single read() can contain several SIPC5 messages, and it can also
+        # stop in the middle of one.  Frame strictly on the 16-bit length
+        # prefix instead of assuming "one read == one message".
+        while len(self.ipc_buf) >= 7:
+            plen, mseq, aseq, main_c, sub_c, typ = struct.unpack_from(
+                "<HBBBBB", self.ipc_buf, 0
+            )
+            if plen < 7:
+                self.log(f"IPC bad length {plen}, dropping buffer: {self.ipc_buf[:32].hex()}")
+                self.ipc_buf = b""
+                return
+            if len(self.ipc_buf) < plen:
+                if len(self.ipc_buf) > (1 << 20):
+                    self.log("IPC buffer overflow, resetting")
+                    self.ipc_buf = b""
+                return
+            pkt = self.ipc_buf[:plen]
+            self.ipc_buf = self.ipc_buf[plen:]
+            self.dispatch_ipc(pkt, main_c, sub_c, typ)
+
+    def dispatch_ipc(self, data, main_c, sub_c, typ):
         p = data[7:]
 
         if main_c == 0x80 and sub_c == 0x01 and len(p) >= 5:
@@ -272,42 +298,164 @@ class S5123Cpd:
                     self.active_call = None
                     self.send_at("\r\nNO CARRIER\r\n")
 
-        # SMS group (0x04) - Incoming SMS (0x04/0x02 on S5123) -> store + +CMTI URC + DeliveryReport (0x04/0x06)
+        # SMS group (0x04)
         elif main_c == 0x04:
-            self.log(f"IPC SMS 0x04/0x{sub_c:02x} t={typ} l={len(p)} {p[:32].hex()}")
-            if sub_c in (0x01, 0x02) and len(p) >= 8:
-                tpid = p[0]
-                pdu_off = 6 if sub_c == 0x02 else 5
-                raw_pdu = p[pdu_off:]
-                if len(raw_pdu) >= 14:
-                    smsc_len = raw_pdu[0]
-                    tp_start = 1 + smsc_len
-                    # GSM-DELIVER layout: MTI(1) OA_len(1) OA_toa(1) OA(ceil(len/2)) PID(1) DCS(1) SCTS(7) UDL(1) UD(...)
-                    exact_len = len(raw_pdu)
-                    try:
-                        oa_len = raw_pdu[tp_start + 1]
-                        oa_bytes = (oa_len + 1) // 2
-                        dcs_off = tp_start + 3 + oa_bytes + 1
-                        udl_off = tp_start + 3 + oa_bytes + 1 + 1 + 7
-                        dcs = raw_pdu[dcs_off]
-                        udl = raw_pdu[udl_off]
-                        # GSM 7-bit default alphabet if (dcs & 0x0C) == 0
-                        ud_bytes = (udl * 7 + 7) // 8 if (dcs & 0x0C) == 0 else udl
-                        calc_len = udl_off + 1 + ud_bytes
-                        if tp_start < calc_len <= len(raw_pdu):
-                            exact_len = calc_len
-                    except Exception as e:
-                        self.log(f"SMS PDU parse warn: {e}")
-                    pdu = raw_pdu[:exact_len]
-                    tpdu_len = max(0, len(pdu) - tp_start)
-                    idx = self.sms_next_idx
-                    self.sms_next_idx += 1
-                    self.sms_store[idx] = (tpdu_len, pdu.hex().upper())
-                    self.log(f"*** INCOMING SMS idx={idx} tpid={tpid} exact_pdu={len(pdu)}B tpdu_len={tpdu_len} ***")
-                    # ModemManager sets AT+CNMI=2,1,... -> expects +CMTI: "ME",<idx> then reads via AT+CMGR=<idx>
-                    self.send_at(f'\r\n+CMTI: "ME",{idx}\r\n')
-                # Acknowledge SMS delivery to network (0x04/0x06 EXEC)
-                self.send_ipc(0x04, 0x06, IPC_TYPE_EXEC, struct.pack("<BHB", 1, 0, tpid))
+            self.handle_sms_packet(sub_c, typ, p)
+
+        else:
+            key = (main_c, sub_c)
+            if key not in self.seen_groups:
+                self.seen_groups.add(key)
+                self.log(
+                    f"IPC unhandled group 0x{main_c:02x}/0x{sub_c:02x} "
+                    f"t={typ} l={len(p)} raw={p[:64].hex().upper()}"
+                )
+
+    # ---- SMS PDU handling --------------------------------------------
+    @staticmethod
+    def _decode_alnum(data, nchars):
+        """Decode a packed 7-bit alphanumeric TP-OA."""
+        out = []
+        bits = 0
+        nbits = 0
+        for byte in data:
+            bits |= byte << nbits
+            nbits += 8
+            while nbits >= 7 and len(out) < nchars:
+                out.append(bits & 0x7F)
+                bits >>= 7
+                nbits -= 7
+        return "".join(chr(c) if 32 <= c < 127 else "." for c in out)
+
+    def _decode_pdu(self, pdu):
+        """Inspect an SMSC+TPDU block.
+
+        Returns (tpdu_len, mti, sender) or None.  This is only used for
+        logging: the PDU itself is forwarded to ModemManager byte-for-byte,
+        so a wrong guess about DCS/UDH/UCS2 can never truncate a message.
+
+        TP-OA address length is in semi-octets, so the value occupies
+        ceil(length/2) bytes for both numeric and alphanumeric senders.
+        Alphanumeric senders are then 7-bit packed ("Boursorama" = 9 bytes).
+        """
+        n = len(pdu)
+        if n < 2:
+            return None
+        smsc_len = pdu[0]
+        t = 1 + smsc_len
+        if t + 1 > n:
+            return None
+        first = pdu[t]
+        mti = first & 0x03
+        if mti != 0:  # only SMS-DELIVER carries an originating address
+            return (max(0, n - t), mti, "")
+        if t + 2 > n:
+            return None
+        oa_len = pdu[t + 1]
+        toa = pdu[t + 2]
+        ton = (toa >> 4) & 0x07
+        oa_bytes = (oa_len + 1) // 2
+        if t + 3 + oa_bytes > n:
+            return None
+        if ton == 5:
+            nchars = (oa_bytes * 8) // 7
+            sender = self._decode_alnum(
+                pdu[t + 3:t + 3 + oa_bytes], nchars
+            ).rstrip("@\x00 ")
+        else:
+            raw = pdu[t + 3:t + 3 + oa_bytes]
+            sender = "".join(f"{b & 0x0F}{b >> 4}" for b in raw)[:oa_len]
+        return (max(0, n - t), mti, sender)
+
+    def _ack_sms(self, p):
+        """Send the RP-ACK back to the modem for an incoming SMS.
+
+        Samsung RIL builds the 0x04/0x06 EXEC payload as::
+
+            u8  type      # 2 = GSM/3GPP, 1 = CDMA
+            u16 status    # 0 = success
+            u8  msg_ref   # copied from the incoming notification (payload[4])
+            u8  pad
+
+        The previous code sent ``type=1`` and put the (GSM) type in the
+        msg_ref slot.  The modem therefore never accepted the ack as a GSM
+        RP-ACK, so the SMSC kept retrying the same SMS every ~60-90 s and
+        newer messages stayed queued behind it.
+        """
+        mtype = p[0] if p else 0x02
+        msgref = p[4] if len(p) > 4 else 0
+        self.log(f"SMS ACK -> 0x04/0x06 type={mtype} status=0 msgref={msgref}")
+        self.send_ipc(0x04, 0x06, IPC_TYPE_EXEC, struct.pack("<BHBB", mtype, 0, msgref, 0))
+
+    def handle_sms_packet(self, sub_c, typ, p):
+        nt = p[7] if len(p) > 7 else -1
+        self.log(
+            f"IPC SMS 0x04/0x{sub_c:02x} t={typ} l={len(p)} nt={nt} "
+            f"raw={p.hex().upper()}"
+        )
+        # Outgoing-SMS status response (modem -> host, 0x04/0x01). The RIL
+        # parses this as SendStatus (IpcRxSendMsg). We only log it so we can
+        # see whether the network actually accepted the SMS; delivery to MM is
+        # already acked in handle_cmgs_pdu.
+        if sub_c == 0x01 and len(p) >= 2:
+            # Observed layout (best-effort, log everything): [type, sca?, mr?, err?, ...]
+            self.log(
+                "SMS SEND STATUS <- 0x04/0x01 "
+                f"type={p[0]} mr={p[3] if len(p)>3 else -1} "
+                f"err={p[4] if len(p)>4 else -1} raw={p.hex().upper()}"
+            )
+            # Do not try to decode as an incoming DELIVER PDU.
+            return
+        if sub_c not in (0x01, 0x02) or len(p) < 8:
+            return
+
+        tpid = p[0]
+        # Observed on c1s: p[0]=tpid, p[5]=PDU length, p[6:]=SMSC+TPDU.
+        if sub_c == 0x02:
+            pdu_off = 6
+            pdu_len = p[5]
+        else:
+            pdu_off = 5
+            pdu_len = len(p) - pdu_off
+
+        if pdu_len and pdu_off + pdu_len <= len(p):
+            raw_pdu = p[pdu_off:pdu_off + pdu_len]
+        else:
+            raw_pdu = p[pdu_off:]
+
+        info = self._decode_pdu(raw_pdu)
+        if info is None and sub_c == 0x02 and len(p) > 6:
+            # p[5] was not a usable length; try the whole remaining payload.
+            raw_pdu = p[6:]
+            info = self._decode_pdu(raw_pdu)
+        if info is None:
+            self.log(f"*** SMS 0x04/0x{sub_c:02x} unparseable PDU, not delivering: {raw_pdu.hex().upper()} ***")
+            self._ack_sms(p)
+            return
+
+        tpdu_len, mti, sender = info
+        self.log(
+            f"SMS parsed tpid={tpid} mti={mti} sender={sender!r} "
+            f"len_field={p[5] if len(p) > 5 else -1} pdu={len(raw_pdu)}B tpdu={tpdu_len}B"
+        )
+        if mti != 0:
+            # SMS-STATUS-REPORT / SMS-SUBMIT: accept it but do not expose it
+            # as an incoming message (MTI 0 is SMS-DELIVER).
+            self._ack_sms(p)
+            return
+
+        idx = self.sms_next_idx
+        self.sms_next_idx += 1
+        self.sms_store[idx] = (tpdu_len, raw_pdu.hex().upper(), 0)
+        self.log(
+            f"*** INCOMING SMS idx={idx} tpid={tpid} sender={sender!r} "
+            f"pdu={len(raw_pdu)}B tpdu={tpdu_len}B ***"
+        )
+        # ModemManager sets AT+CNMI=2,1,... -> expects +CMTI: "ME",<idx>
+        # then reads the PDU via AT+CMGR=<idx>.
+        self.send_at(f'\r\n+CMTI: "ME",{idx}\r\n')
+        # Acknowledge SMS delivery to the network (0x04/0x06 EXEC).
+        self._ack_sms(p)
 
     def handle_at_cmd(self, line):
         cmd = line.strip()
@@ -436,11 +584,13 @@ class S5123Cpd:
                 pass
             reply()
         elif u == "AT+CPMS?":
-            reply('+CPMS: "ME",0,50,"ME",0,50,"ME",0,50')
+            used = len(self.sms_store)
+            reply(f'+CPMS: "ME",{used},50,"ME",{used},50,"ME",{used},50')
         elif u == "AT+CPMS=?":
             reply('+CPMS: ("ME","SM"),("ME","SM"),("ME","SM")')
         elif u.startswith("AT+CPMS="):
-            reply("+CPMS: 0,50,0,50,0,50")
+            used = len(self.sms_store)
+            reply(f"+CPMS: {used},50,{used},50,{used},50")
         elif u.startswith("AT+CNMI"):
             if u.endswith("=?"):
                 reply("+CNMI: (0-2),(0-3),(0,2),(0-2),(0,1)")
@@ -449,9 +599,23 @@ class S5123Cpd:
             else:
                 reply()
         elif u.startswith("AT+CMGL"):
+            if u.endswith("=?"):
+                reply("+CMGL: (0-4)")
+                return
+            # AT+CMGL / AT+CMGL="ALL" / AT+CMGL=4 -> every message.
+            # AT+CMGL=0 -> unread, AT+CMGL=1 -> read.
+            want = None
+            if "=" in u:
+                arg = u.split("=", 1)[1].strip().strip('"')
+                if arg in ("0", "REC UNREAD"):
+                    want = 0
+                elif arg in ("1", "REC READ"):
+                    want = 1
             lines = []
-            for idx, (tlen, phex) in sorted(self.sms_store.items()):
-                lines.append(f"+CMGL: {idx},0,,{tlen}\r\n{phex}")
+            for idx, (tlen, phex, stat) in sorted(self.sms_store.items()):
+                if want is not None and stat != want:
+                    continue
+                lines.append(f"+CMGL: {idx},{stat},,{tlen}\r\n{phex}")
             reply("\r\n".join(lines) if lines else None)
         elif u.startswith("AT+CMGR="):
             try:
@@ -459,16 +623,26 @@ class S5123Cpd:
             except Exception:
                 idx = -1
             if idx in self.sms_store:
-                tlen, phex = self.sms_store[idx]
-                reply(f"+CMGR: 0,,{tlen}\r\n{phex}")
+                tlen, phex, stat = self.sms_store[idx]
+                self.sms_store[idx] = (tlen, phex, 1)
+                self.log(f"AT+CMGR {idx} -> hit ({tlen}B)")
+                reply(f"+CMGR: {stat},,{tlen}\r\n{phex}")
             else:
+                self.log(f"AT+CMGR {idx} -> miss")
                 reply(ok=False)
         elif u.startswith("AT+CMGD="):
             try:
-                idx = int(u.split("=", 1)[1].split(",")[0].strip())
-                self.sms_store.pop(idx, None)
+                parts = u.split("=", 1)[1].split(",")
+                idx = int(parts[0].strip())
+                flag = int(parts[1].strip()) if len(parts) > 1 and parts[1].strip() else 0
             except Exception:
-                pass
+                idx, flag = -1, 0
+            if flag == 4:
+                self.sms_store.clear()          # delete all messages
+            elif flag == 1:
+                self.sms_store = {i: v for i, v in self.sms_store.items() if v[2] != 1}
+            else:
+                self.sms_store.pop(idx, None)
             reply()
         elif u.startswith("AT+CMGS="):
             self.cmgs_pending = True
@@ -598,17 +772,27 @@ class S5123Cpd:
 
     def handle_cmgs_pdu(self, pdu_hex):
         pdu_hex = pdu_hex.strip()
-        self.log(f"AT CMGS PDU ({len(pdu_hex)} hex chars): {pdu_hex[:40]}...")
+        self.log(f"AT CMGS PDU ({len(pdu_hex)} hex chars): {pdu_hex[:80]}...")
         try:
             pdu = bytes.fromhex(pdu_hex)
             # If ModemManager used 00 (default SMSC), inject Free Mobile SMSC when on 20815
             if pdu and pdu[0] == 0x00 and self.plmn == "20815":
                 pdu = bytes.fromhex("07913396050066F0") + pdu[1:]
-            # SIPC5 IpcTxSendSms (0x04/0x01 EXEC): type=1(P2P), msg_type=2(SINGLE), flag=0, len, pdu[]
-            payload = struct.pack("<BBBB", 1, 2, 0, len(pdu)) + pdu
-            self.send_ipc(0x04, 0x01, IPC_TYPE_EXEC, payload)
-            mr = self.sms_mr
+            # SIPC5 IpcTxSendSms (0x04/0x01 EXEC), matched to
+            # libsec-ril IpcProtocol41Sms::IpcTxSendSms payload layout:
+            #   u8 type      (2 = P2P/GSM)
+            #   u8 mr        (message reference)
+            #   u8 msg_type  (from vtable, usually 2 = SINGLE)
+            #   u8 pdu_len
+            #   u8 pdu[pdu_len]
+            mr = self.sms_mr & 0xFF
             self.sms_mr = (self.sms_mr + 1) & 0xFF
+            payload = struct.pack("<BBBB", 2, mr, 2, len(pdu)) + pdu
+            self.log(f"SMS SEND -> 0x04/0x01 mr={mr} msg_type=2 type=2 pdu_len={len(pdu)} payload={payload[:16].hex()}")
+            self.send_ipc(0x04, 0x01, IPC_TYPE_EXEC, payload)
+            # NOTE: we answer OK immediately so MM is not blocked; the modem's
+            # real send status arrives as an async 0x04/0x01 response (logged by
+            # handle_sms_packet) which tells us if the SMS was actually accepted.
             self.send_at(f"\r\n+CMGS: {mr}\r\n\r\nOK\r\n")
         except Exception as e:
             self.log(f"CMGS err: {e}")
