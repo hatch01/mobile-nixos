@@ -303,6 +303,11 @@ class S5123Cpd:
             if sub_c == 0x02:  # CALL_INCOMING
                 self.active_call = {"dir": 1, "state": 4, "num": ""}
                 self.send_at("\r\nRING\r\n")
+                # The caller's number may ride in this payload or in a
+                # CALL_LINE_ID that follows: try both, defensively.
+                self.maybe_clip(p)
+            elif sub_c == 0x0A:  # CALL_LINE_ID
+                self.maybe_clip(p)
             elif sub_c == 0x05:  # CALL_STATUS
                 # ipc_call_status_data: u8 unknown, u8 type, u8 id,
                 #   u8 status, u8 reason, u8 end_cause
@@ -415,6 +420,26 @@ class S5123Cpd:
                              start_new_session=True)
         except Exception as e:
             self.log(f"Call audio: exynos-callaudio {action} failed: {e}")
+
+    def maybe_clip(self, p):
+        """Best-effort caller ID: hunt an ASCII run of >= 8 digits in a CALL
+        payload and report it as +CLIP (the exact LINE_ID layout is still
+        unknown; the first real incoming call's raw log will settle it)."""
+        try:
+            txt = bytes(p).decode("ascii", "ignore")
+        except Exception:
+            return
+        import re as _re
+        m = _re.search(r"\d{8,15}", txt)
+        if not m:
+            return
+        num = m.group(0)
+        if len(num) < 9:  # skip the 5-digit PLMN fragments
+            return
+        self.log(f"CLIP: caller number candidate {num}")
+        if self.active_call and self.active_call.get("dir") == 1:
+            self.active_call["num"] = num
+        self.send_at(f'\r\n+CLIP: "{num}",129\r\n')
 
     # ---- SMS PDU handling --------------------------------------------
     @staticmethod
