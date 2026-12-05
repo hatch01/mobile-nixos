@@ -6,12 +6,19 @@ Mainline Linux 7.2.15 (based on `pulpoff/linux-r8s`) port for the Samsung Galaxy
 
 * *Bootloader*: `lk3rd` 2.4-hotfix (`fastboot oem enable-mainline-quirks`, `fastboot boot`, header v2, initrd <= 16 MiB).
 * *Storage*: Onboard UFS (`ufs_0` + `ufs_0_phy` + `ufs-vcc` on `gpg1-0`, FAST G4 L2) — working.
-* *Display*: `simple-framebuffer` (`1080x2400`) — working.
-* *GPU*: Mali-G77 (`panfrost`, `/dev/dri/card0` + `renderD128`, use `PAN_MESA_DEBUG=noafbc`) — working.
+* *Display*: `DECON0` handover KMS (hardware page flips + VSync + PSR, 1080x2400@60) + OLED backlight via drm-panel driver — working.
+* *GPU*: Mali-G77 (`panfrost`, `ARM_MALI_LPAE` + `cma=256M`, use `PAN_MESA_DEBUG=noafbc`) — working.
 * *Touchscreen*: Samsung Y79A via mainline `s6sy761` (`0-0048` on `hsi2c_15`, `4096x4096`), powered by `S2MPS19` ACPM `ldo25m` (1.8 V) / `ldo29m` (3.0 V) — working.
 * *USB*: `dwc3` peripheral mode (`gadgetfs` RNDIS networking + DHCP `172.16.42.1`) — working (disable `mobile.adbd.enable` for clean RNDIS).
 * *RTC & Keys*: `s2mps19-rtc` and `gpio-keys` (Power / VolUp / VolDown) — working.
-* *TODO*: BCM4375 Wi-Fi (`brcmfmac` PCIe + `host_cap`), native DECON DRM/KMS, audio, Bluetooth, Wacom S-Pen, modem.
+* *Wi-Fi*: BCM4375 (`brcmfmac` PCIe + NVRAM firmware, auto rebind service) — working.
+* *Audio*: ABOX + dual CS35L40 speaker amps + VTS_SLIF mics, ALSA UCM2 profile `S20FE` — working (media playback & record).
+* *Modem*: S5123 5G (SPI boot + SIPC5/AT daemon `c1s-s5123-modem.service`) — working: SIM, 4G/5G data (`rmnet0`), SMS in/out, call signaling via ModemManager voice.
+** Call *audio* is not routed yet (see `TODO-C1S.md` §1): signaling works, no sound path ABOX <-> modem.
+* *Power*: `schedutil` CPU governor on all 3 clusters — no system suspend yet.
+* *TODO*: Bluetooth, Wacom S-Pen, camera (FIMC-IS ISP), ambient light sensor, IMU, GNSS, system suspend.
+
+Kernel patches: `0001` DTS (UFS/USB/GPU/touch/reboot/DECON0), `0002` brcmfmac BCM4375 PCIe, `0003` panfrost/simpledrm Exynos990 fixes, `0004` OLED backlight panel driver.
 
 == Building & Flashing
 
