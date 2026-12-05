@@ -56,6 +56,7 @@ class S5123Cpd:
         self.active_call = None  # dict: {dir, state, num}
         self.call_audio = False  # ABOX calliope call route active
         self.last_radio_rx = time.time()  # any RSSI/NET traffic from the radio
+        self.last_reg_ok = time.time()  # last HOME/ROAMING registration
         self.watchdog_stage = 0
         self.watchdog_ts = 0.0
         self.cops_fmt = 0        # 0=long alpha, 2=numeric
@@ -363,15 +364,22 @@ class S5123Cpd:
 
     # ---- Radio watchdog ----------------------------------------------
     def watchdog(self):
-        """When the radio is neither registered nor reporting any traffic,
-        re-register once, then cold-boot the modem (the unit's ExecStartPre
-        re-runs s5123-boot) and let the auto-PIN take it from there."""
+        """Only a HOME/ROAMING registration counts as radio liveness: RSSI
+        and NET traffic keep arriving while the modem sits unregistered (the
+        post-call state, seen again 05-12 21:5x: searching, detached, but
+        noisy), so chatter alone must not hold the watchdog back. Once
+        unregistered for 150 s: re-register once, then cold-boot the modem
+        (the unit's ExecStartPre re-runs s5123-boot) and let the auto-PIN
+        take it from there."""
         now = time.time()
-        if self.reg_stat in (1, 5) or now - self.last_radio_rx < 150:
+        if self.reg_stat in (1, 5):
+            self.last_reg_ok = now
             self.watchdog_stage = 0
             return
+        if now - self.last_reg_ok < 150:
+            return
         if self.watchdog_stage == 0:
-            self.log("Watchdog: radio silent and unregistered; re-registering (COPS auto)")
+            self.log("Watchdog: unregistered for 150 s (chatter is not liveness); re-registering (COPS auto)")
             self.send_ipc(0x08, 0x02, IPC_TYPE_SET, struct.pack("<B6sB", 2, b"\x00" * 6, 0))
             self.watchdog_stage = 1
             self.watchdog_ts = now
@@ -380,7 +388,7 @@ class S5123Cpd:
                 self.log("Watchdog: PUK required, not restarting the modem")
                 self.watchdog_stage = 2
                 return
-            self.log("Watchdog: radio still silent; cold-booting the modem")
+            self.log("Watchdog: radio still unregistered; cold-booting the modem")
             open("/run/s5123-force-boot", "w").close()
             subprocess.Popen(
                 ["/run/current-system/sw/bin/systemctl", "restart", "c1s-s5123-modem"],
