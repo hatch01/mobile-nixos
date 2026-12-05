@@ -155,7 +155,7 @@ in
   # Ensure systemd user services (PipeWire / WirePlumber) also see ALSA_CONFIG_UCM2
   systemd.user.settings.Manager.DefaultEnvironment = "ALSA_CONFIG_UCM2=${c1sUcm2}/share/alsa/ucm2";
 
-  # org.mobian_project.CallAudio for the session (GNOME Calls' speaker/mic
+  # org.mobian_project.CallAudio session service (GNOME Calls' speaker/mic
   # buttons): owns the name before callaudiod (shipped by Calls' runtime
   # deps) can D-Bus-activate and crash on this card.
   systemd.user.services.exynos-callaudiod = {
@@ -176,6 +176,21 @@ in
       DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/1000/bus";
     };
   };
+
+  # Neutralise callaudiod (GNOME Calls' runtime dep): on this card it
+  # answers org.mobian_project.CallAudio, segfaults, and (started by
+  # D-Bus activation before our service) pins the name without allowing
+  # replacement. Without its binary and activation file it never runs;
+  # exynos-callaudiod owns the name from the graphical session's start.
+  nixpkgs.overlays = [
+    (final: prev: {
+      callaudiod = final.runCommand "callaudiod-disabled" { } ''
+        mkdir -p $out/share/doc
+        echo "stub: callaudiod is replaced by samsung-c1s exynos-callaudiod" \
+          > $out/share/doc/README
+      '';
+    })
+  ];
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
