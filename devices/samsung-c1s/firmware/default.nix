@@ -27,9 +27,17 @@ runCommand "samsung-c1s-firmware" { } ''
   cp ${brcmClm}   "$out/lib/firmware/brcm/brcmfmac4375-pcie.clm_blob"
   cp ${brcmNvram} "$out/lib/firmware/brcm/brcmfmac4375-pcie.txt"
 
-  # ABOX calliope audio-DSP firmware (voice calls) + speech enhancement,
-  # from a stock Exynos 990 vendor tree (Exynoobs/exynos990-common, x1s).
+  # ABOX calliope audio-DSP firmware (voice calls) + speech enhancement.
   # The kernel requests them by plain name from the firmware search path.
+  #
+  # These are the official LineageOS c1s vendor blobs (the ROM's own
+  # vendor image, build lineage-24.0-20261122-nightly-c1s, fw version
+  # 54574230). The previous set, from an x1s (Note20 Ultra) vendor tree
+  # (version 54554b30), muted the call uplink: its txadapter relayed the
+  # mics at 48 kHz into the modem's 32 kHz voice area and the far end
+  # heard crackle then nothing. Validated on the 05-12: with these blobs
+  # a 666 voicemail call records the greeting and plays it back.
+  # rxse/txse2 are shared with the S20 FE (VibeOS pins them too).
   for f in ${./abx}/*.bin; do
     cp "$f" "$out/lib/firmware/$(basename "$f")"
   done
