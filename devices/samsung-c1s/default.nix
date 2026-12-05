@@ -169,7 +169,12 @@ in
       Restart = "always";
       RestartSec = "2";
     };
-    environment.PATH = lib.mkForce "/run/current-system/sw/bin";
+    environment = {
+      PATH = lib.mkForce "/run/current-system/sw/bin";
+      # the user unit may not inherit the session bus address (the name was
+      # never owned and D-Bus then auto-activated the crashing callaudiod)
+      DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/1000/bus";
+    };
   };
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
