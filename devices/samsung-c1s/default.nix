@@ -163,6 +163,9 @@ in
     wantedBy = [ "graphical-session.target" ];
     partOf = [ "graphical-session.target" ];
     serviceConfig = {
+      # evict any D-Bus-activated callaudiod first: it pins
+      # org.mobian_project.CallAudio without allowing replacement
+      ExecStartPre = "-/run/current-system/sw/bin/pkill -f bin/callaudiod";
       ExecStart = (
         pkgs.python3.withPackages (p: [ p.pygobject3 p.evdev ])
       ) + "/bin/python ${c1sCallAudiod}/lib/exynos-callaudio/exynos-callaudiod";
@@ -180,17 +183,8 @@ in
   # Neutralise callaudiod (GNOME Calls' runtime dep): on this card it
   # answers org.mobian_project.CallAudio, segfaults, and (started by
   # D-Bus activation before our service) pins the name without allowing
-  # replacement. Without its binary and activation file it never runs;
-  # exynos-callaudiod owns the name from the graphical session's start.
-  nixpkgs.overlays = [
-    (final: prev: {
-      callaudiod = final.runCommand "callaudiod-disabled" { } ''
-        mkdir -p $out/share/doc
-        echo "stub: callaudiod is replaced by samsung-c1s exynos-callaudiod" \
-          > $out/share/doc/README
-      '';
-    })
-  ];
+  # replacement. exynos-callaudiod's ExecStartPre evicts it instead, so
+  # the stub overlay and the calls rebuild it would force are not needed.
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
