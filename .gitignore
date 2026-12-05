@@ -9,3 +9,7 @@ local.nix
 # Misc
 *.swp
 devices/*/kernel/config.*.old
+
+# Python byte-code caches (modem daemons are run in place)
+__pycache__/
+*.pyc
