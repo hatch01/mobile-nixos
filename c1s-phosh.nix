@@ -97,5 +97,9 @@
     mesa-demos
   ];
 
+  # Android apps via Waydroid (kernel binderfs déjà actif, image arm64
+  # téléchargée par `waydroid init`). Audio via le socket Pulse de PipeWire.
+  virtualisation.waydroid.enable = true;
+
   system.stateVersion = "26.11";
 }
