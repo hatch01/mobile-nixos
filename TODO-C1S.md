@@ -7,7 +7,7 @@
 
 | # | Sujet | État actuel | Difficulté | Priorité |
 |---|---|---|---|---|
-| 1 | Appels avec audio | ✅ **FAIT et validé (05/12)** : compose, décroche, voix dans l'écouteur, DTMF, haut-parleur, raccroche — restent CLIP + cause de la dégradation radio post-appel (watchdog la masque) | – | fait |
+| 1 | Appels avec audio | 🟠 **presque** : compose, décroche, voix descendante, DTMF, haut-parleur, raccroche validés (05/12) — **micro montant KO** (WDMA4=0), appel entrant + CLIP non testés, radio post-appel à corriger | ●●●○○ | P0 |
 | 2 | Plasma Mobile sans crash | crash GPU (`AS_ACTIVE stuck`) | ●●●○○ | P1 |
 | 3 | Glitchs graphiques | partiellement contourné (`noafbc`) | ●●●○○ | P1 |
 | 4 | Mise en veille / conso | gouverneur `schedutil` seul, pas de suspend | ●●●●○ | P0 |
@@ -22,18 +22,18 @@
 
 ---
 
-## 1. Appels avec audio 🔴 P0 — ✅ FAIT (05/12)
+## 1. Appels avec audio 🔴 P0 — 🟠 presque (05/12)
 
 Validé à l'oreille et par les traces :
 - **compose sortant** (payload `ipc_call_outgoing_data` corrigé :
   octet `unknown` initial, identity=0, prefix 0x00/0x11),
 - **décroche/raccroche** (0x02/0x04 ANSWER et 0x02/0x03 RELEASE —
   ils étaient **inversés** depuis le début),
-- **audio** via le firmware calliope ABOX : flux keep-alive S32_LE →
-  boot debugfs → doorbell modem (BAR0+0x70000) → `call` → la voix
-  circule (peak-mètre RDMA8 + oreille humaine),
+- **voix descendante** via le firmware calliope ABOX : flux keep-alive
+  S32_LE → boot debugfs → doorbell modem (BAR0+0x70000) → `call` → la
+  voix circule (peak-mètre RDMA8 + oreille humaine),
 - **DTMF** (burst 0x02/0x07 — les menus vocaux réagissent),
-- **haut-parleur/micro** : `exynos-callaudiod` possède
+- **haut-parleur** : `exynos-callaudiod` possède
   `org.mobian_project.CallAudio` (callaudiod de Calls évincé ; sans
   l'adresse du bus de session il ne l'obtenait jamais et chaque bouton
   D-Bus-activait callaudiod, qui SIGSEGV),
@@ -41,8 +41,14 @@ Validé à l'oreille et par les traces :
   (150 s de silence → ré-inscription ; 120 s de plus → cold boot forcé
   du modem, qui reprend en ~10 s).
 
-Restant : CLIP (numéro appelant via CALL_LINE_ID 0x02/0x0A), CALL_LIST
-pour un vrai +CLCC, cause racine de la dégradation radio post-appel.
+**Reste bloquant** : le **micro montant** (l'autre ne nous entend pas,
+WDMA4 reste à 0 pendant l'appel alors que RDMA8 bouge). Piste
+principale : la route VTS→UAIF6→NSRC4→WDMA4 n'est pas (re)programmée
+après le boot du firmware. Test décisif intégré au kernel : route
+`echo loop` (micros → HP) ; détails et commandes dans `HANDOFF-C1S.md`
+§5. À valider aussi : **appel entrant** (décrochage jamais testé depuis
+le correctif ANSWER) et **CLIP**. Le watchdog radio n'a pas redémarré
+le modem après l'appel du 05/12 (voir §7 du handoff).
 
 ---
 

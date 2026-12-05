@@ -13,8 +13,8 @@ Mainline Linux 7.2.15 (based on `pulpoff/linux-r8s`) port for the Samsung Galaxy
 * *RTC & Keys*: `s2mps19-rtc` and `gpio-keys` (Power / VolUp / VolDown) — working.
 * *Wi-Fi*: BCM4375 (`brcmfmac` PCIe + NVRAM firmware, auto rebind service) — working.
 * *Audio*: ABOX + dual CS35L40 speaker amps + VTS_SLIF mics, ALSA UCM2 profile `S20FE` — working (media playback & record).
-* *Modem*: S5123 5G (SPI boot + SIPC5/AT daemon `c1s-s5123-modem.service`) — working: SIM, 4G/5G data (`rmnet0`), SMS in/out, call signaling via ModemManager voice.
-** Call *audio* is not routed yet (see `TODO-C1S.md` §1): signaling works, no sound path ABOX <-> modem.
+* *Modem*: S5123 5G (SPI boot + SIPC5/AT daemon `c1s-s5123-modem.service`) — working: SIM, 4G data (`rmnet0`), SMS in/out, outgoing calls through ModemManager with downlink audio, DTMF and loudspeaker switching (ABOX calliope firmware, `exynos-callaudio` + `exynos-callaudiod`).
+** Call *uplink* (microphone) is not working yet: the modem hears nothing (WDMA4 stays at 0). Incoming calls/CLIP are still to validate; post-call radio recovery is flaky (see `HANDOFF-C1S.md` §5–§7).
 * *Power*: `schedutil` CPU governor on all 3 clusters — no system suspend yet.
 * *TODO*: Bluetooth, Wacom S-Pen, camera (FIMC-IS ISP), ambient light sensor, IMU, GNSS, system suspend.
 
