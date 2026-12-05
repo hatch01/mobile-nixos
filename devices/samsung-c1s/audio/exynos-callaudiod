@@ -44,8 +44,13 @@ VOL_STEP, VOL_FLOOR = 32, 32 * 7       # 4 dB a press (0.125 dB units), down to 
 
 
 def cset(name, val):
-    subprocess.run(['amixer', '-q', '-c%d' % CARD, 'cset', 'name=%s' % name, str(val)],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = subprocess.run(['amixer', '-q', '-c%d' % CARD, 'cset', 'name=%s' % name, str(val)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        print(f"[callaudiod] cset {name}={val} FAILED: {r.stderr.strip()}", flush=True)
+        return False
+    print(f"[callaudiod] cset {name}={val}", flush=True)
+    return True
 
 
 def cget(name):
@@ -109,6 +114,8 @@ class CallAudio:
 
     def call(self, conn, sender, path, iface, method, params, inv):
         arg = params.unpack()[0]
+        print(f"[callaudiod] {method}({arg}) mode={self.mode} speaker={self.speaker} "
+              f"muted={self.muted}", flush=True)
         with self.lock:
             if method == 'SelectMode':
                 if arg not in (0, 1):
