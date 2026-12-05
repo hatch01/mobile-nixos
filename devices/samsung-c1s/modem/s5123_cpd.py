@@ -375,7 +375,8 @@ class S5123Cpd:
                 self.log("Watchdog: PUK required, not restarting the modem")
                 self.watchdog_stage = 2
                 return
-            self.log("Watchdog: radio still silent; restarting the modem service")
+            self.log("Watchdog: radio still silent; cold-booting the modem")
+            open("/run/s5123-force-boot", "w").close()
             subprocess.Popen(
                 ["/run/current-system/sw/bin/systemctl", "restart", "c1s-s5123-modem"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

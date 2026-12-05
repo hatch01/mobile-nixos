@@ -93,7 +93,14 @@ def get_cp2ap_wake():
 
 def main():
     status_path = "/sys/devices/platform/s5123-cp/status"
-    if os.path.exists(status_path) and "state online" in open(status_path).read():
+    force = os.path.exists("/run/s5123-force-boot")
+    if force:
+        try:
+            os.unlink("/run/s5123-force-boot")
+        except OSError:
+            pass
+        print("[s5123-boot] Forced restart requested (radio watchdog).")
+    elif os.path.exists(status_path) and "state online" in open(status_path).read():
         print("[s5123-boot] Modem already online, skipping boot.")
         return
 
@@ -120,7 +127,9 @@ def main():
         open("/sys/devices/platform/s5123-cp/ap2cp_wake", "w").write("0")
         g_rst.set(0)
         g_pwr.set(0)
-        time.sleep(0.15)
+        # a forced restart holds the power off longer: the modem that ran
+        # needs a real cold dip, not the 150 ms of a first boot
+        time.sleep(0.6 if force else 0.15)
         g_pwr.set(1)
         time.sleep(0.05)
         g_rst.set(1)
