@@ -26,4 +26,11 @@ runCommand "samsung-c1s-firmware" { } ''
   cp ${brcmBin}   "$out/lib/firmware/brcm/brcmfmac4375-pcie.bin"
   cp ${brcmClm}   "$out/lib/firmware/brcm/brcmfmac4375-pcie.clm_blob"
   cp ${brcmNvram} "$out/lib/firmware/brcm/brcmfmac4375-pcie.txt"
+
+  # ABOX calliope audio-DSP firmware (voice calls) + speech enhancement,
+  # from a stock Exynos 990 vendor tree (Exynoobs/exynos990-common, x1s).
+  # The kernel requests them by plain name from the firmware search path.
+  for f in ${./abx}/*.bin; do
+    cp "$f" "$out/lib/firmware/$(basename "$f")"
+  done
 ''

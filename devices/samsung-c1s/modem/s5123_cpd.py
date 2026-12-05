@@ -54,6 +54,7 @@ class S5123Cpd:
         self.pdp_active = {}  # cid -> {ip, dns1, dns2}
         self.pdp_requested = False
         self.active_call = None  # dict: {dir, state, num}
+        self.call_audio = False  # ABOX calliope call route active
         self.cops_fmt = 0        # 0=long alpha, 2=numeric
         self.sms_store = {}      # idx -> (tpdu_len, pdu_hex, status) status: 0=unread, 1=read
         self.sms_next_idx = 1
@@ -297,6 +298,11 @@ class S5123Cpd:
                 if len(p) >= 2 and p[1] in (0, 3):
                     self.active_call = None
                     self.send_at("\r\nNO CARRIER\r\n")
+                    self.callaudio_stop()
+                elif self.active_call and self.active_call.get("dir") == 0:
+                    # Outgoing call progressed (alerting/active): the modem's
+                    # voice PCM is on, route the call's audio inside ABOX.
+                    self.callaudio_start()
 
         # SMS group (0x04)
         elif main_c == 0x04:
@@ -310,6 +316,35 @@ class S5123Cpd:
                     f"IPC unhandled group 0x{main_c:02x}/0x{sub_c:02x} "
                     f"t={typ} l={len(p)} raw={p[:64].hex().upper()}"
                 )
+
+    # ---- Call audio (ABOX calliope firmware) --------------------------
+    def callaudio_start(self):
+        """Switch the modem's voice PCM on (IPC SND 0x09/0x09 EXEC 01, as
+        the stock RIL and VibeOS's s5123-cp do) and route the call's audio
+        inside ABOX: exynos-callaudio boots the calliope firmware, gives it
+        the modem's doorbell and keeps the amps and mic path powered."""
+        if self.call_audio:
+            return
+        self.call_audio = True
+        self.log("Call audio: SND 09:09 -> modem voice PCM on")
+        self.send_ipc(0x09, 0x09, IPC_TYPE_EXEC, b"\x01")
+        self._run_callaudio("start")
+
+    def callaudio_stop(self):
+        if not self.call_audio:
+            return
+        self.call_audio = False
+        self._run_callaudio("stop")
+
+    def _run_callaudio(self, action):
+        exe = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "exynos-callaudio")
+        try:
+            subprocess.Popen([exe, action], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except Exception as e:
+            self.log(f"Call audio: exynos-callaudio {action} failed: {e}")
 
     # ---- SMS PDU handling --------------------------------------------
     @staticmethod
@@ -726,11 +761,13 @@ class S5123Cpd:
         elif u == "AT+CHUP" or u == "ATH" or u == "ATH0":
             self.send_ipc(0x02, 0x04, IPC_TYPE_EXEC, b"")
             self.active_call = None
+            self.callaudio_stop()
             reply()
         elif u == "ATA":
             self.send_ipc(0x02, 0x03, IPC_TYPE_EXEC, b"")
             if self.active_call:
                 self.active_call["state"] = 0
+            self.callaudio_start()
             reply()
         elif u.startswith("ATD") and u.endswith(";"):
             num = cmd[3:-1].strip()

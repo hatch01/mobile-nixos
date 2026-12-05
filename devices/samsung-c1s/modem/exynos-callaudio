@@ -1,0 +1,120 @@
+#!/bin/bash
+# exynos-callaudio start [handset|speaker] | stop | status
+#
+# The AP half of a voice call on samsung-c1s (Galaxy Note20 5G, Exynos 990),
+# after VibeOS image/s20/exynos-callaudio (pulpoff, MIT license).
+#
+# The call's audio runs inside ABOX: the calliope firmware takes the modem's
+# voice out of the PCIe voice area (0xF4200000), mixes it into RDMA8
+# (earpiece/loudspeaker) and sends the microphones (WDMA4) back to the modem.
+# The AP only keeps one playback and one capture stream open on the card's own
+# PCMs so that the amps, UAIF2 and the mic path stay powered while the firmware
+# owns both DMAs. s5123-cpd runs this right after it switched the modem's voice
+# PCM on (IPC SND 09:09 EXEC 01), and again with "stop" once the last call has
+# gone.
+#
+# Handset mode mutes the loudspeaker amp for the call and restores it after;
+# "speaker" leaves both amps on.
+
+set -u
+FW=/sys/kernel/debug/exynos990-abox/firmware
+RUN=/run/exynos-callaudio
+CP=/sys/bus/pci/devices/0001:01:00.0
+CARD=1
+SPKVOL="SPK Digital PCM Volume"
+
+log() { logger -t exynos-callaudio -- "$*"; echo "exynos-callaudio: $*"; }
+
+mkdir -p $RUN
+exec 9>$RUN/lock
+flock 9
+
+keepalive_running() {
+	grep -q RUNNING /proc/asound/card$CARD/pcm0p/sub0/status 2>/dev/null &&
+		grep -q RUNNING /proc/asound/card$CARD/pcm1c/sub0/status 2>/dev/null
+}
+
+kill_pids() {
+	local f pid
+	for f in $RUN/play.pid $RUN/rec.pid; do
+		[ -f "$f" ] || continue
+		pid=$(cat "$f")
+		kill "$pid" 2>/dev/null
+		rm -f "$f"
+	done
+}
+
+start() {
+	local mode=${1:-} v i
+	# No mode: follow the "Call Speaker Switch" ALSA control
+	# (set by a call-audio service / the dialer, default handset).
+	if [ -z "$mode" ]; then
+		if amixer -c$CARD cget name='Call Speaker Switch' 2>/dev/null |
+				grep -q "values=on"; then
+			mode=speaker
+		else
+			mode=handset
+		fi
+	fi
+	[ -e $FW ] || { log "no ABOX firmware control"; exit 1; }
+
+	# Keep-alive streams: power the amps, UAIF2, UAIF6 and the mics.
+	# If PipeWire already streams (device busy) the path is powered anyway.
+	if [ ! -f $RUN/play.pid ]; then
+		aplay -D hw:$CARD,0 -f S16_LE -r 48000 -c 2 -t raw -q /dev/zero 9>&- 2>/dev/null &
+		echo $! > $RUN/play.pid
+		arecord -D hw:$CARD,1 -f S16_LE -r 48000 -c 2 -t raw -q /dev/null 9>&- 2>/dev/null &
+		echo $! > $RUN/rec.pid
+	fi
+	for i in $(seq 30); do
+		keepalive_running && break
+		sleep 0.1
+	done
+	keepalive_running || log "keep-alive streams not running (PipeWire holds the card?)"
+
+	if [ "$mode" = handset ] && [ ! -f $RUN/spkvol ]; then
+		v=$(amixer -c$CARD cget name="$SPKVOL" 2>/dev/null |
+			sed -n 's/^  : values=//p' | cut -d, -f1)
+		[ -n "$v" ] && [ "$v" -gt 0 ] && echo "$v" > $RUN/spkvol
+		amixer -q -c$CARD cset name="$SPKVOL" 0
+	fi
+
+	grep -q '^running' $FW || echo boot > $FW ||
+		{ log "firmware boot failed"; stop; exit 1; }
+	bar=$(cut -d' ' -f1 $CP/resource 2>/dev/null | head -1)
+	if [ -n "$bar" ] && [ "$((bar))" -ne 0 ]; then
+		printf 'doorbell %#x\n' $((bar + 0x70000)) > $FW || log "doorbell refused"
+	else
+		log "no modem BAR0: the firmware cannot ring the modem"
+	fi
+	echo "call $mode" > $FW || { log "call route refused"; stop; exit 1; }
+	echo "$mode" > $RUN/mode
+	log "call audio on ($mode)"
+}
+
+stop() {
+	if [ -e $FW ] && grep -q '^running' $FW; then
+		echo hangup > $FW
+		echo stop > $FW || log "firmware stop failed"
+	fi
+	kill_pids
+	if [ -f $RUN/spkvol ]; then
+		[ -n "$(cat $RUN/spkvol)" ] &&
+			amixer -q -c$CARD cset name="$SPKVOL" "$(cat $RUN/spkvol)"
+		rm -f $RUN/spkvol
+	fi
+	rm -f $RUN/mode
+	log "call audio off"
+}
+
+status() {
+	[ -e $FW ] && head -1 $FW
+	ls $RUN 2>/dev/null
+}
+
+case "${1:-}" in
+	start) start "${2:-}" ;;
+	stop) stop ;;
+	status) status ;;
+	*) echo "usage: $0 start [handset|speaker] | stop | status" >&2; exit 2 ;;
+esac

@@ -83,6 +83,7 @@
     chatty
     calls
     mmsd-tng
+    alsa-utils
     portfolio-filemanager
     evince
     e2fsprogs
