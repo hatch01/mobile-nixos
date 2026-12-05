@@ -61,7 +61,7 @@ start() {
 	# Keep-alive streams: power the amps, UAIF2, UAIF6 and the mics.
 	# If PipeWire already streams (device busy) the path is powered anyway.
 	if [ ! -f $RUN/play.pid ]; then
-		aplay -D hw:$CARD,0 -f S16_LE -r 48000 -c 2 -t raw -q /dev/zero 9>&- 2>/dev/null &
+		aplay -D hw:$CARD,0 -f S32_LE -r 48000 -c 2 -t raw -q /dev/zero 9>&- 2>/dev/null &
 		echo $! > $RUN/play.pid
 		arecord -D hw:$CARD,1 -f S16_LE -r 48000 -c 2 -t raw -q /dev/null 9>&- 2>/dev/null &
 		echo $! > $RUN/rec.pid
