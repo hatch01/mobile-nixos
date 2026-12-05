@@ -759,6 +759,12 @@ class S5123Cpd:
         elif u == "AT+VTS=?":
             reply("+VTS: (0-9,#,*,A-D),(1-255)")
         elif u.startswith("AT+VTS="):
+            # SIPC5 IPC_CALL_BURST_DTMF (0x02/0x07 EXEC): u8 count,
+            # then per tone { u8 status (1=start), u8 tone } entries
+            digit = cmd[7:8]
+            if digit and digit.upper() in "0123456789ABCD*#":
+                payload = struct.pack("<BBB", 1, 1, ord(digit.upper()))
+                self.send_ipc(0x02, 0x07, IPC_TYPE_EXEC, payload)
             reply()
         elif u == "AT+CMUT=?":
             reply("+CMUT: (0,1)")
