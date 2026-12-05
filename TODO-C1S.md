@@ -1,0 +1,236 @@
+# TODO — Mobile NixOS `samsung-c1s` (Galaxy Note20 5G / Exynos 990)
+
+> Première ébauche (5 déc. 2026). Branche : `samsung-c1s-kernel-7.2` — kernel mainline 7.2.15.
+> Guide build/flash : `GUIDE-C1S.md` (boot.img §3A, toplevel live §3B, lab multi-DE §6).
+
+## Vue d'ensemble
+
+| # | Sujet | État actuel | Difficulté | Priorité |
+|---|---|---|---|---|
+| 1 | Appels avec audio | ✅ **FAIT et validé (05/12)** : compose, décroche, voix dans l'écouteur, DTMF, haut-parleur, raccroche — restent CLIP + cause de la dégradation radio post-appel (watchdog la masque) | – | fait |
+| 2 | Plasma Mobile sans crash | crash GPU (`AS_ACTIVE stuck`) | ●●●○○ | P1 |
+| 3 | Glitchs graphiques | partiellement contourné (`noafbc`) | ●●●○○ | P1 |
+| 4 | Mise en veille / conso | gouverneur `schedutil` seul, pas de suspend | ●●●●○ | P0 |
+| 5 | Bascule 4G ↔ Wi-Fi | deux réseaux gérés séparément, pas de failover | ●●○○○ | P0 |
+| 6 | 5G (NSA) | accroche LTE seulement | ●●●●○ | P1 |
+| 7 | Caméra | rien (ISP FIMC-IS non mainline) | ●●●●● | P2 |
+| 8 | Capteur de luminosité | rien, chip à identifier | ●●○○○ | P1 |
+| 9 | Central inertiel | rien, chip à identifier | ●●○○○ | P1 |
+| 10 | GPS / GNSS | rien, chip à identifier (BCM4775 probable, driver kernel prêt) | ●●●●○ | P2 |
+| 11 | Hygiène doc (README.adoc périmé) | à réactualiser | ●○○○○ | — |
+| 12 | **Rewrite `s5123-cpd` en Rust** (repo/projet séparé) | protocole gelé dans `modem/PROTOCOL.md` (golden vectors des traces réelles) ; le Python reste la référence jusqu'à la parité | ●●●○○ | après stabilisation |
+
+---
+
+## 1. Appels avec audio 🔴 P0 — ✅ FAIT (05/12)
+
+Validé à l'oreille et par les traces :
+- **compose sortant** (payload `ipc_call_outgoing_data` corrigé :
+  octet `unknown` initial, identity=0, prefix 0x00/0x11),
+- **décroche/raccroche** (0x02/0x04 ANSWER et 0x02/0x03 RELEASE —
+  ils étaient **inversés** depuis le début),
+- **audio** via le firmware calliope ABOX : flux keep-alive S32_LE →
+  boot debugfs → doorbell modem (BAR0+0x70000) → `call` → la voix
+  circule (peak-mètre RDMA8 + oreille humaine),
+- **DTMF** (burst 0x02/0x07 — les menus vocaux réagissent),
+- **haut-parleur/micro** : `exynos-callaudiod` possède
+  `org.mobian_project.CallAudio` (callaudiod de Calls évincé ; sans
+  l'adresse du bus de session il ne l'obtenait jamais et chaque bouton
+  D-Bus-activait callaudiod, qui SIGSEGV),
+- **auto-PIN** (`/var/lib/s5123/sim-pin`) + **watchdog radio**
+  (150 s de silence → ré-inscription ; 120 s de plus → cold boot forcé
+  du modem, qui reprend en ~10 s).
+
+Restant : CLIP (numéro appelant via CALL_LINE_ID 0x02/0x0A), CALL_LIST
+pour un vrai +CLCC, cause racine de la dégradation radio post-appel.
+
+---
+
+## 2. Plasma Mobile sans crash 🟠 P1
+
+**Objectif** : session Plasma Mobile stable (spécialisation `plasma` du lab, sans reboot forcé).
+
+**État actuel** : `plasma-mobile` (SDDM/KWin) provoque `GPU_SHAREABILITY_FAULT` /
+`AS_ACTIVE bit stuck` sur Mali-G77 Panfrost → reboot obligatoire (documenté GUIDE §6).
+Phosh et GNOME tournent.
+
+**Pistes** :
+1. Isoler dans une spécialisation lab (pas de flash : `switch-to-configuration`).
+2. Distinguer KWin-GL vs Wayland : essayer `QT_QUICK_BACKEND=software` — si stable,
+   le problème est purement Panfrost/GL.
+3. Comparer avec ce qui marche : GTK4 GSK `ngl` OK → tester KWin avec AFBC désactivé
+   + `PAN_MESA_DEBUG=noafbc` déjà global.
+4. Capturer `dmesg` + devcoredump (`/sys/class/devcoredump`) au moment du crash.
+5. Tester mesa-git en overlay si le bug est corrigé en amont.
+
+**Critère** : 30 min de session Plasma (navigation, clavier virtuel, une app GL)
+sans `AS_ACTIVE stuck`.
+
+---
+
+## 3. Glitchs graphiques 🟠 P1
+
+**Objectif** : rendu propre (scroll, vidéos, transitions Phosh) sans artefacts.
+
+**État actuel** : DECON0 handover KMS + CMA 256M + `PAN_MESA_DEBUG=noafbc` ont
+supprimé les artefacts majeurs ; glitchs résiduels à caractériser
+(flicker au handover ? tearing pendant scroll ? banding OLED ?).
+
+**Pistes** :
+1. Décrire précisément chaque glitch (reproductible ? au boot ? pendant le scroll ?).
+2. Vérifier l'état du PSR (patch DECON) : actif ou non, essayer on/off.
+3. `modetest` : vérifier les flips VSync ; comparer double vs triple buffering.
+4. Vérifier le format de scanout (32-bit CMA) vs AFBC forcé par certaines apps.
+
+**Critère** : lecture vidéo + scroll UI sans artefact visible pendant 10 min.
+
+---
+
+## 4. Mise en veille / consommation raisonnable 🔴 P0
+
+**Objectif** : tenir une journée d'utilisation modérée ; idle écran éteint « raisonnable ».
+
+**État actuel** : `schedutil` sur les 3 clusters (chaleur/batterie corrigés),
+backlight OLED OK. Pas de system suspend ; conso idle inconnue.
+
+**Pistes** :
+1. **Mesurer d'abord** : `powertop -C 30` (rapport), état batterie via la jauge
+   MAX77705 (`upower -d`) ; noter %/h écran off.
+2. Suspend : vérifier `cat /sys/power/state` et tenter s2idle. Bloqueurs typiques
+   à trier via `/sys/kernel/debug/suspend_stats` + `no_console_suspend` :
+   `dwc3` (gadget USB), `brcmfmac` PCIe, panfrost, régulateurs restés on.
+3. Runtime PM des gros consommateurs : Wi-Fi `iw dev wlan0 set power_save on`,
+   vérifier cpuidle par cluster (`/sys/devices/system/cpu/cpu*/cpuidle/`).
+4. Raccourcir le délai d'extinction de l'écran (settings Phosh + backlight).
+
+**Critère** : idle écran éteint < ~2 %/h, et un `systemctl suspend` qui réveille
+correctement (écran, tactile, réseau).
+
+---
+
+## 5. Bascule 4G ↔ Wi-Fi 🔴 P0
+
+**Objectif** : Wi-Fi prioritaire, 4G en fallback, bascule automatique dans les deux sens.
+
+**État actuel** : NetworkManager gère le Wi-Fi ; **mais** `rmnet0` est configuré
+directement par le daemon `s5123_cpd` (IP/DNS forcés en contournant NM/MM) →
+deux routes par défaut concurrentes, bascule non coordonnée.
+
+**Pistes** :
+1. **Option simple (recommandée)** : marquer `rmnet0` `unmanaged` dans NM, laisser
+   `systemd-networkd` la gérer avec une métrique de route élevée + DNS
+   par interface via `systemd-resolved` → la métrique fait le failover.
+2. **Option propre (long)** : remonter l'état PDP/bearer dans ModemManager
+   (plugin minimal) pour que NM pilote la 4G comme n'importe quel modem.
+3. Vérifier que mmsd/calls ne cassent pas quand l'interface change.
+
+**Critère** : couper le Wi-Fi → le ping continue via 4G en < 10 s ; le rallumer →
+retour automatique sur Wi-Fi.
+
+---
+
+## 6. 5G (NSA) 🟠 P1
+
+**Objectif** : accroche NR 5G (NSA ancrée LTE) pour le débit data.
+
+**État actuel** : S5123 5G-capable, mais enregistrement LTE uniquement
+(`AT+COPS` format numérique déjà corrigé). Le choix RAT est probablement un
+groupe SIPC5 « NET » à réverser.
+
+**Pistes** :
+1. Identifier l'IPC « preferred network mode » (auto/5G/LTE/3G) : reverser le
+   groupe NET — comparer avec un `logcat -b radio` du stock Android ou les
+   sources HAL vendor (`vendor/samsung/.../radio`).
+2. Vérifier que le bearer data 5G réutilise bien `rmnet0` (même mécanisme).
+3. Une fois l'accroche NR : `mmcli -m any | grep -A5 signal` doit montrer RSRP NR.
+
+**Critère** : indicateur 5G + débit mesurable > 4G sur speedtest.
+
+---
+
+## 7. Caméra 🟡 P2 (long terme)
+
+**Objectif** : au moins une caméra frontale ou arrière fonctionnelle (photo).
+
+**État actuel** : aucun node ISP. L'ISP Samsung FIMC-IS d'Exynos9830 n'a **aucun**
+support mainline ; c'est le chantier le plus gros du port.
+
+**Pistes** :
+1. Évaluer le portage du driver FIMC-IS depuis le kernel LineageOS c1s (énorme,
+   firmware blobs + pipeline media-controller).
+2. Alternative improbable : capteur seul via V4L2 sans ISP (qualité dégradée).
+3. Prérequis utile : MIPI-CSI + régulateurs capteurs dans le DTS d'abord.
+
+**Difficulté** : maximale — à traiter en tout dernier, après tout le reste.
+
+---
+
+## 8. Capteur de luminosité 🟠 P1
+
+**Objectif** : luminosité automatique sous Phosh.
+
+**État actuel** : aucun capteur déclaré dans le DTS mainline.
+
+**Pistes** :
+1. Identifier la référence du capteur : chercher dans le kernel vendor c1s
+   (`stk3a5x`, `max440`, `tcs`, `light`) ou `i2cdetect` depuis Linux.
+2. Driver mainline iio (ex. `stk3310` et consorts) + node I2C + régulateur.
+3. Activer `hardware.sensor.iio.enable` (iio-sensor-proxy) → Phosh autobrightness.
+
+**Critère** : `monitor-sensor` affiche les lux ; Phosh adapte le backlight.
+
+---
+
+## 9. Central inertiel 🟠 P1
+
+**Objectif** : rotation automatique de l'écran (accel/gyro), éventuellement
+podomètre / détection de poche.
+
+**État actuel** : aucun node. Chip probable BMI260 ou LSM6DSO (+ éventuellement un
+sensor hub Bosch BHI26x chez Samsung) — à confirmer.
+
+**Pistes** :
+1. Identifier les références exactes dans le kernel vendor (accel/gyro/sensorhub).
+2. Driver mainline correspondant (`bmi260`, `st_lsm6dsx`, ou `bhy2` si hub Bosch)
+   + node I2C + interrupt GPIO.
+3. `hardware.sensor.iio.enable` → Phosh rotation auto.
+
+**Critère** : `monitor-sensor` affiche l'accel ; pivoter le téléphone → l'écran pivote.
+
+---
+
+## 10. GPS / GNSS 🟡 P2
+
+**Objectif** : position GPS exploitable (geoclue + application cartes, ex. PureMaps).
+
+**État actuel** : rien. Probablement un GNSS Broadcom BCM47755 en I2C (typique des
+flagships Samsung 2020) — à confirmer, ou GNSS intégré au S5123.
+
+**Pistes** :
+1. Identifier le chip dans le kernel vendor (`bcm47755`, `gnss`, `gps`).
+2. Vérifier le support mainline `drivers/gnss/` (bcm47755 pas merged à ma
+   connaissance → patchs en amont ou adaptation locale).
+3. Si GNSS intégré au modem : reverser l'interface IPC correspondante.
+4. Stack userspace : `gnss-share` + geoclue + PureMaps.
+
+**Critère** : fix < 2 min à l'extérieur, position stable dans PureMaps.
+
+---
+
+## 11. Hygiène documentation ○
+
+- `devices/samsung-c1s/README.adoc` est périmé (« TODO: Wi-Fi, audio, modem »
+  alors que tout ça marche maintenant) → réactualiser le Hardware Status.
+- Envisager de committer `GUIDE-C1S.md` + ce fichier (`TODO-C1S.md`) dans la branche
+  pour les sauvegarder sur le fork.
+
+---
+
+## Méthode de travail
+
+- Modif kernel/DTS → `boot.img` seul (GUIDE §3A) + `fastboot boot` en RAM (§4A).
+- Modif NixOS/Phosh → toplevel seul (§3B) + `nix copy` par SSH (§4C), sans reflash.
+- Test Plasma/GNOME/Lomiri → spécialisations du lab (§6), `c1s-de-lab.nix`.
+- Pousser les builds sur le cache : `nix copy --to ssh-ng://jonquille ...` (§6).
+- Chaque réverso IPC : dumper les trames SIPC5 inconnues dans le journal du daemon
+  avant de coder leur parsing (`journalctl -u c1s-s5123-modem`).
