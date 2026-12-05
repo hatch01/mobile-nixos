@@ -55,6 +55,9 @@ class S5123Cpd:
         self.pdp_requested = False
         self.active_call = None  # dict: {dir, state, num}
         self.call_audio = False  # ABOX calliope call route active
+        self.last_radio_rx = time.time()  # any RSSI/NET traffic from the radio
+        self.watchdog_stage = 0
+        self.watchdog_ts = 0.0
         self.cops_fmt = 0        # 0=long alpha, 2=numeric
         self.sms_store = {}      # idx -> (tpdu_len, pdu_hex, status) status: 0=unread, 1=read
         self.sms_next_idx = 1
@@ -220,6 +223,11 @@ class S5123Cpd:
     def dispatch_ipc(self, data, main_c, sub_c, typ):
         p = data[7:]
 
+        # radio-liveness for the watchdog: RSSI and NET traffic flow while
+        # the radio sees a network, and stop in the degraded state
+        if main_c in (0x07, 0x08):
+            self.last_radio_rx = time.time()
+
         if main_c == 0x80 and sub_c == 0x01 and len(p) >= 5:
             rm, rs, rt, err = struct.unpack_from("<BBBH", p, 0)
             if rm in (0x05, 0x0D):
@@ -242,6 +250,7 @@ class S5123Cpd:
             self.log(f"IPC SEC_PIN_STATUS: st=0x{st:02x} sub=0x{sub_st:02x}")
             if st == 0x03 and sub_st == 0x01:
                 self.pin_state = "SIM PIN"
+                self.enter_sim_pin()
             elif st in (0x00, 0x02, 0x82, 0x8C, 0x91) or (st == 0x03 and sub_st == 0x00):
                 self.pin_state = "READY"
                 self.send_ipc(0x0A, 0x02, IPC_TYPE_GET, b"")
@@ -324,6 +333,54 @@ class S5123Cpd:
                     f"IPC unhandled group 0x{main_c:02x}/0x{sub_c:02x} "
                     f"t={typ} l={len(p)} raw={p[:64].hex().upper()}"
                 )
+
+    # ---- SIM PIN (auto-unlock at modem boot) --------------------------
+    PIN_FILE = "/var/lib/s5123/sim-pin"
+
+    def enter_sim_pin(self):
+        """Send the PIN1 to the modem when it reports SIM PIN required.
+        The PIN is read from a root-only file; without it the user unlocks
+        on the screen as before."""
+        try:
+            pin = open(self.PIN_FILE, "rb").read().strip()[:8]
+        except OSError:
+            self.log("SIM PIN required; no PIN file, unlock on the screen")
+            return
+        if not pin or not pin.isdigit() or not 4 <= len(pin) <= 8:
+            self.log(f"SIM PIN file ignored ({len(pin)} bytes)")
+            return
+        # SIPC5 IPC_SEC_PIN_STATUS SET, ipc_sec_pin_status_request_data:
+        #   u8 type (0x03 = PIN1), u8 pin1_len, u8 pin2_len,
+        #   pin1[8], pin2[8]
+        payload = struct.pack("<BBB", 0x03, len(pin), 0) + pin.ljust(8, b"\x00") + b"\x00" * 8
+        self.send_ipc(0x05, 0x01, IPC_TYPE_SET, payload)
+        self.log(f"SIM PIN entered from {self.PIN_FILE}")
+
+    # ---- Radio watchdog ----------------------------------------------
+    def watchdog(self):
+        """When the radio is neither registered nor reporting any traffic,
+        re-register once, then cold-boot the modem (the unit's ExecStartPre
+        re-runs s5123-boot) and let the auto-PIN take it from there."""
+        now = time.time()
+        if self.reg_stat in (1, 5) or now - self.last_radio_rx < 150:
+            self.watchdog_stage = 0
+            return
+        if self.watchdog_stage == 0:
+            self.log("Watchdog: radio silent and unregistered; re-registering (COPS auto)")
+            self.send_ipc(0x08, 0x02, IPC_TYPE_SET, struct.pack("<B6sB", 2, b"\x00" * 6, 0))
+            self.watchdog_stage = 1
+            self.watchdog_ts = now
+        elif self.watchdog_stage == 1 and now - self.watchdog_ts > 120:
+            if self.pin_state == "SIM PUK":
+                self.log("Watchdog: PUK required, not restarting the modem")
+                self.watchdog_stage = 2
+                return
+            self.log("Watchdog: radio still silent; restarting the modem service")
+            subprocess.Popen(
+                ["/run/current-system/sw/bin/systemctl", "restart", "c1s-s5123-modem"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+            self.watchdog_stage = 2
 
     # ---- Call audio (ABOX calliope firmware) --------------------------
     def callaudio_start(self):
@@ -930,6 +987,7 @@ class S5123Cpd:
         try:
             while self.running:
                 self.poll_once(1.0, include_at=True)
+                self.watchdog()
         finally:
             for fd in (self.fd_at, self.fd_rfs, self.fd_ipc):
                 try:
