@@ -61,11 +61,15 @@ def cget(name):
 
 
 def ucm_levels():
-    """The levels the UCM verb sets: the amps' normal (and highest) ones."""
+    """The levels the UCM verb sets: the amps' normal (and highest) ones.
+    The Speaker section comes first in HiFi.conf and holds the levels;
+    the Earpiece section repeats the controls muted (SPK 0), so keep the
+    first value seen for each control."""
     levels = {}
     try:
         for name, val in re.findall(r"cset \"name='([^']+)' ([^\"]+)\"", open(UCM).read()):
-            levels[name] = val
+            if name not in levels:
+                levels[name] = val
     except OSError:
         pass
     for name in list(VOL.values()) + ['Mic Select']:     # no UCM: current values
