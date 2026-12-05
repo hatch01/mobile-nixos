@@ -169,7 +169,7 @@ in
       Restart = "always";
       RestartSec = "2";
     };
-    environment.PATH = "/run/current-system/sw/bin";
+    environment.PATH = lib.mkForce "/run/current-system/sw/bin";
   };
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
