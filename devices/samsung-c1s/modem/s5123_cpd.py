@@ -342,6 +342,10 @@ class S5123Cpd:
         if not self.call_audio:
             return
         self.call_audio = False
+        # The voice PCM off: leaving it on with no call held the modem in a
+        # state that lost the network (reg 0x07, no RSSI) after 17:47.
+        self.log("Call audio: SND 09:09 -> modem voice PCM off")
+        self.send_ipc(0x09, 0x09, IPC_TYPE_EXEC, b"\x00")
         self._run_callaudio("stop")
 
     def _run_callaudio(self, action):
@@ -604,6 +608,22 @@ class S5123Cpd:
                         self.cops_fmt = int(parts[1])
                     except Exception:
                         pass
+                elif parts and parts[0] in ("0", "1"):
+                    # SIPC5 IPC_NET_PLMN_SEL (0x08/0x02 SET),
+                    # ipc_net_plmn_sel_request_data:
+                    #   u8 mode_sel (2=auto, 3=manual), plmn[6], u8 act
+                    if parts[0] == "1" and len(parts) >= 3:
+                        oper = parts[2].strip().strip('"')
+                        mode, plmn_b = 3, oper.encode()[:6].ljust(6, b"\x00")
+                        act = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0x02
+                        self.log(f"COPS: manual PLMN select {oper!r} act={act}")
+                    else:
+                        mode, plmn_b, act = 2, b"\x00" * 6, 0
+                        self.log("COPS: automatic PLMN select (re-register)")
+                    payload = struct.pack("<B6sB", mode, plmn_b, act)
+                    self.send_ipc(0x08, 0x02, IPC_TYPE_SET, payload)
+                    if parts[0] == "0":
+                        self.reg_stat = 2  # searching until the modem reports
                 reply()
         elif u == "AT+CSQ":
             reply(f"+CSQ: {self.rssi_csq},99")
