@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+# org.mobian_project.CallAudio for samsung-c1s (Galaxy Note20 5G), after
+# VibeOS image/s20/exynos-callaudiod (pulpoff, MIT license), in place of
+# callaudiod.
+#
+# A call's audio runs inside the ABOX firmware (exynos-callaudio, which
+# s5123-cpd starts), not through PipeWire, so callaudiod's PulseAudio
+# switches would do nothing (and its process crashed on this card anyway).
+# This service does the same jobs on the card itself:
+#   EnableSpeaker  earpiece amp (RCV) <-> loudspeaker amp (SPK), and tells
+#                  the firmware which one the call is on ("Call Speaker
+#                  Switch"), which picks its echo canceller and noise
+#                  suppression tuning
+#   MuteMic        "Call Mic Switch": the firmware's microphone DMA at
+#                  volume 0
+#   SelectMode 1   both microphones into the call ("Mic Select" Main +
+#                  Sub), for the firmware's two-mic processing
+#   volume keys    gpio-keys VOLUMEUP/DOWN step the active amp in a call
+import os
+import re
+import subprocess
+import threading
+
+import evdev
+from gi.repository import Gio, GLib
+
+XML = '''<node><interface name="org.mobian_project.CallAudio">
+<method name="SelectMode"><arg direction="in" name="mode" type="u"/><arg direction="out" name="success" type="b"/></method>
+<property name="AudioMode" type="u" access="read"/>
+<method name="EnableSpeaker"><arg direction="in" name="enable" type="b"/><arg direction="out" name="success" type="b"/></method>
+<property name="SpeakerState" type="u" access="read"/>
+<method name="MuteMic"><arg direction="in" name="mute" type="b"/><arg direction="out" name="success" type="b"/></method>
+<property name="MicState" type="u" access="read"/>
+</interface></node>'''
+IFACE = 'org.mobian_project.CallAudio'
+PATH = '/org/mobian_project/CallAudio'
+
+CARD = 1                                   # the S20FE ABOX card
+UCM = os.environ.get('ALSA_CONFIG_UCM2', '/usr/share/alsa/ucm2') \
+    + '/Samsung/c1s/HiFi.conf'
+
+VOL = {'RCV': 'RCV Digital PCM Volume', 'SPK': 'SPK Digital PCM Volume'}
+VOL_STEP, VOL_FLOOR = 32, 32 * 7       # 4 dB a press (0.125 dB units), down to 28 dB under
+
+
+def cset(name, val):
+    subprocess.run(['amixer', '-q', '-c%d' % CARD, 'cset', 'name=%s' % name, str(val)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cget(name):
+    out = subprocess.run(['amixer', '-c%d' % CARD, 'cget', 'name=%s' % name],
+                         capture_output=True, text=True).stdout
+    m = re.search(r'^  : values=(\S+)', out, re.M)
+    return m.group(1) if m else None
+
+
+def ucm_levels():
+    """The levels the UCM verb sets: the amps' normal (and highest) ones."""
+    levels = {}
+    try:
+        for name, val in re.findall(r"cset \"name='([^']+)' ([^\"]+)\"", open(UCM).read()):
+            levels[name] = val
+    except OSError:
+        pass
+    for name in list(VOL.values()) + ['Mic Select']:     # no UCM: current values
+        if name not in levels:
+            levels[name] = cget(name) or '0'
+    return levels
+
+
+class CallAudio:
+    def __init__(self):
+        self.mode = 0           # 1 = voice call
+        self.speaker = False
+        self.muted = False
+        self.normal = ucm_levels()
+        self.top = {amp: int(self.normal[VOL[amp]]) for amp in VOL}
+        self.vol = dict(self.top)       # in-call levels, kept per call
+        self.conn = None
+        self.lock = threading.Lock()
+
+    # --- hardware
+    def apply_route(self):
+        on, off = ('SPK', 'RCV') if self.speaker else ('RCV', 'SPK')
+        cset(VOL[off], 0)
+        cset(VOL[on], self.vol[on])
+        cset('Call Speaker Switch', 'on' if self.speaker else 'off')
+
+    def apply_mic(self):
+        cset('Call Mic Switch', 'off' if self.muted else 'on')
+
+    def step_volume(self, up):
+        with self.lock:
+            if self.mode != 1:
+                return
+            amp = 'SPK' if self.speaker else 'RCV'
+            v = self.vol[amp] + (VOL_STEP if up else -VOL_STEP)
+            self.vol[amp] = max(self.top[amp] - VOL_FLOOR, min(self.top[amp], v))
+            cset(VOL[amp], self.vol[amp])
+
+    # --- D-Bus
+    def changed(self, **props):
+        if not self.conn:
+            return
+        self.conn.emit_signal(None, PATH, 'org.freedesktop.DBus.Properties',
+                              'PropertiesChanged', GLib.Variant('(sa{sv}as)', (
+                                  IFACE, {k: GLib.Variant('u', v) for k, v in props.items()}, [])))
+
+    def call(self, conn, sender, path, iface, method, params, inv):
+        arg = params.unpack()[0]
+        with self.lock:
+            if method == 'SelectMode':
+                if arg not in (0, 1):
+                    inv.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', 'mode')
+                    return
+                if arg == 1 and self.mode != 1:
+                    self.vol = dict(self.top)
+                    cset('Mic Select', 'Main + Sub')
+                self.mode = arg
+                if arg == 1:
+                    self.apply_route()
+                    self.apply_mic()
+                else:
+                    # the next call starts on the earpiece, unmuted
+                    self.speaker = self.muted = False
+                    self.apply_mic()
+                    cset('Call Speaker Switch', 'off')
+                    for name in list(VOL.values()) + ['Mic Select']:
+                        cset(name, self.normal[name])
+                self.changed(AudioMode=self.mode, SpeakerState=int(self.speaker),
+                             MicState=int(not self.muted))
+            elif method == 'EnableSpeaker':
+                self.speaker = bool(arg)
+                if self.mode == 1:
+                    self.apply_route()
+                else:
+                    cset('Call Speaker Switch', 'on' if self.speaker else 'off')
+                self.changed(SpeakerState=int(self.speaker))
+            elif method == 'MuteMic':
+                self.muted = bool(arg)
+                self.apply_mic()
+                self.changed(MicState=int(not self.muted))
+        inv.return_value(GLib.Variant('(b)', (True,)))
+
+    def get(self, conn, sender, path, iface, prop):
+        return GLib.Variant('u', {'AudioMode': self.mode,
+                                  'SpeakerState': int(self.speaker),
+                                  'MicState': int(not self.muted)}[prop])
+
+
+def keys(ca):
+    try:
+        dev = next((evdev.InputDevice(p) for p in evdev.list_devices()
+                    if evdev.InputDevice(p).name == 'gpio-keys'), None)
+    except Exception:
+        return
+    if dev is None:
+        return
+    try:
+        for ev in dev.read_loop():
+            if ev.type == evdev.ecodes.EV_KEY and ev.value in (1, 2):
+                if ev.code in (evdev.ecodes.KEY_VOLUMEUP, evdev.ecodes.KEY_VOLUMEDOWN):
+                    ca.step_volume(ev.code == evdev.ecodes.KEY_VOLUMEUP)
+    except Exception:
+        pass
+
+
+def main():
+    ca = CallAudio()
+    node = Gio.DBusNodeInfo.new_for_xml(XML)
+
+    def on_bus(conn, name):
+        ca.conn = conn
+        conn.register_object(PATH, node.interfaces[0], ca.call, ca.get, None)
+
+    Gio.bus_own_name(Gio.BusType.SESSION, IFACE, Gio.BusNameOwnerFlags.REPLACE,
+                     on_bus, None, None)
+    threading.Thread(target=keys, args=(ca,), daemon=True).start()
+    loop = GLib.MainLoop()
+    loop.run()
+
+
+if __name__ == '__main__':
+    main()

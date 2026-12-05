@@ -68,7 +68,8 @@
   ];
 
   # Recommended for Mali-G77 Panfrost on Exynos 990 + Electron Wayland (Element)
-  users.users.alice.extraGroups = [ "render" ];
+  # + input: the in-call volume keys (exynos-callaudiod reads gpio-keys)
+  users.users.alice.extraGroups = [ "render" "input" ];
   environment.variables = {
     PAN_MESA_DEBUG = "noafbc";
     NIXOS_OZONE_WL = "1";

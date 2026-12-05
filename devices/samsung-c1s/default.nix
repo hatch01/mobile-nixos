@@ -23,6 +23,14 @@ let
     ];
   };
   c1sModem = pkgs.callPackage ./modem { };
+  # org.mobian_project.CallAudio session service for calls (after VibeOS's
+  # exynos-callaudiod): drives the card's call switches, which callaudiod
+  # (pulled in by GNOME Calls) cannot do and crashes on anyway.
+  c1sCallAudiod = pkgs.runCommand "samsung-c1s-exynos-callaudiod" { }
+    ''
+      mkdir -p $out/lib/exynos-callaudio
+      install -m 755 ${./audio/exynos-callaudiod} $out/lib/exynos-callaudio/exynos-callaudiod
+    '';
 in
 {
   mobile.device.name = "samsung-c1s";
@@ -146,6 +154,23 @@ in
 
   # Ensure systemd user services (PipeWire / WirePlumber) also see ALSA_CONFIG_UCM2
   systemd.user.settings.Manager.DefaultEnvironment = "ALSA_CONFIG_UCM2=${c1sUcm2}/share/alsa/ucm2";
+
+  # org.mobian_project.CallAudio for the session (GNOME Calls' speaker/mic
+  # buttons): owns the name before callaudiod (shipped by Calls' runtime
+  # deps) can D-Bus-activate and crash on this card.
+  systemd.user.services.exynos-callaudiod = {
+    description = "CallAudio service for samsung-c1s (ABOX call switches)";
+    wantedBy = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    serviceConfig = {
+      ExecStart = (
+        pkgs.python3.withPackages (p: [ p.pygobject3 p.evdev ])
+      ) + "/bin/python ${c1sCallAudiod}/lib/exynos-callaudio/exynos-callaudiod";
+      Restart = "always";
+      RestartSec = "2";
+    };
+    environment.PATH = "/run/current-system/sw/bin";
+  };
 
   # Ensure s6sy761 binds even if fw_devlink deferred 0-0048/1-0048 on pmic-1 at early boot
   systemd.services.c1s-touch-bind = {
