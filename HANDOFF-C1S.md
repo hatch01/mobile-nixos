@@ -420,3 +420,79 @@ et confirmé l'appel entrant : chaque découverte doit d'abord enrichir
    retour en HOME automatique après appel.
 4. Ensuite seulement : hygiène (callaudiod stub propre, chemins D-Bus),
    puis rewrite Rust et les autres items de `TODO-C1S.md`.
+
+---
+
+## 12. Séance du 5 décembre (soir) — LE MICRO EST CORRIGÉ ✅
+
+Le §5 (micro montant) est résolu. Résumé exécutable ; le détail gelé
+est dans `modem/PROTOCOL.md` (annexe ABOX).
+
+### 12.1 Ce que le « WDMA4 = 0 » du dernier appel voulait vraiment dire
+
+Rien. Le firmware programme WDMA4 vers un staging **SRAM**
+(`0x18d66000`) et copie chaque période vers ses entités fw-DRAM
+(`peek 0x11941C8`…), en ignorant le buffer que lui donne le kernel :
+le peak-mètre `WDMA4` de `$FW` mesure un buffer mort. La sonde fiable
+de l'uplink est le `peek` des entités (parole = ±milliers, silence =
+±quelques unités). Vérifié aussi : tous les registres (ROUTE_CTRL1,
+SPUM, UAIF6, CMU) restent corrects sous firmware — la route
+VTS→UAIF6→NSRC4→WDMA4 n'a jamais été en cause.
+
+### 12.2 La vraie panne : les blobs calliope du mauvais modèle
+
+L'ancien `firmware/abx/` venait d'un arbre vendor **x1s** (Note20
+Ultra), fw `54554b30` : ses entités se remplissaient de vraie parole,
+mais son txadapter envoyait le 48 kHz des micros dans la zone voix
+**32 kHz** du modem sans conversion (fwlog : 2545 lignes
+`32000 -> 48000` en descendant, **zéro** `48000 -> 32000` en
+montant) → l'interlocuteur entendait crépiter puis rien. Les blobs du
+vendor **LineageOS c1s officiel** (build lineage-24.0-20261122, fw
+`54574230`) font marcher l'uplink : validé sur un appel 666
+(messagerie Free) par enregistrement + réécoute de l'annonce.
+
+### 12.3 Déroulé de la séance (utile pour refaire les gestes)
+
+1. `echo loop` : négatif (mais le test était biaisé — RDMA8 reste
+   stoppé en route loop sans watchdog, mux « Signaled but not
+   updated » ; ne jugez jamais l'uplink à l'oreille en route loop).
+2. debugfs découverts : `regs` (dump SFR complet), `fwlog` (le journal
+   du calliope), `pci` (pages actives de la zone voix).
+3. `peek` des entités : parole réelle présente sous firmware → la
+   panne était en aval.
+4. Appels 666 auto (`mmcli`) avec monitoring : le fw consomme les
+   entités pendant l'appel connecté ; `txadapter_source_update…`
+   actif ; l'enregistrement serveur crépitait (blobs x1s).
+5. Swap de blobs **sans rebuild** :
+   `echo /tmp/fwtest > /sys/module/firmware_class/parameters/path`
+   puis stop/boot → version `54574230` → **LE MICRO MARCHE**
+   (annonces enregistrées + relues propres).
+6. Blocage d'itération identifié : chaque appel dégrade la radio
+   (searching ~1 min après) ; composer sur radio dégradée → rejet
+   immédiat cause `0x18` ; cold boot manuel (`/run/s5123-force-boot`)
+   pour retrouver HOME.
+
+### 12.4 Commité dans la foulée
+
+- `firmware/abx/` : blobs LineageOS c1s officiels (uplink fixe) ;
+  provenance et hashes documentés dans `firmware/default.nix`.
+- `s5123_cpd.py` : le watchdog ne compte que HOME/ROAMING comme
+  vivacité (le bavard RSSI/NET non-inscrit masquait l'état dégradé) ;
+  150 s non-inscrit → COPS, +120 s → cold boot.
+- `PROTOCOL.md` : annexe ABOX (staging SRAM, entités, états, 32 kHz,
+  méthode de test des blobs, 0x18 sur radio dégradée).
+- `TODO-C1S.md` : appel sortant validé bout en bout ; restent entrant,
+  CLIP, appel long.
+
+### 12.5 Reprise conseillée
+
+1. **Appel entrant + CLIP** (dernier grand inconnu des appels) : le
+   monitoring des entités + fwlog est prêt ; faire appeler le téléphone.
+2. **Valider le watchdog** en conditions réelles : après un appel,
+   laisser faire — HOME doit revenir seul en ≤ ~4,5 min.
+3. Petit bug repéré : un compose rejeté (cause 0x18) laisse la route
+   ABOX active (le chemin RELEASED≠cause 5 ne passe pas par
+   `callaudio_stop`) — à corriger dans `s5123_cpd.py`.
+4. Qualité sur appel long (1-2 min de conversation) avec les bons
+   blobs — et `call_effects=1` (TXSE) retenter maintenant que les
+   blobs sains sont en place.

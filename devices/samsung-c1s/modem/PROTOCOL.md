@@ -113,7 +113,84 @@ CVHU/VTD/FCLASS/GCAP/WS46/CPIN...
 ## Open questions
 
 - NET status 0x07's exact meaning (post-call idle vs degraded)
-- the post-call radio degradation's root cause (watchdog masks it)
+- the post-call radio degradation's root cause (watchdog now escalates on it, cause is still unknown)
 - CALL_LINE_ID (0x0A) for the incoming caller's number (CLIP)
 - CALL_LIST (0x06) GET for a real AT+CLCC (we synthesize from active_call)
 - 5G RAT selection (IPC "NET mode" group, unexplored)
+
+---
+
+## Annex: ABOX calliope call audio (validated 05-12 evening)
+
+Not SIPC5, but the other side of a call; frozen here for the rewrite
+(`s5123 boot|cpd|callaudio`). All paths are debugfs under
+`/sys/kernel/debug/exynos990-abox/`: `firmware` (write verbs + status
+incl. peaks), `fwlog` (the firmware's own log ring), `regs` (ABOX SFR
+dump), `pci` (which pages of the modem voice area changed).
+
+### The capture path under the firmware
+
+WDMA4 is programmed by the firmware, and it stages the mics into
+ABOX SRAM (`BUF_STR 0x18d66000`, 4 x 960 B), ignoring the kernel's
+PCM_SET_BUFFER. A "primcom" copies each full period into fw-DRAM
+entities at 0x811941C8/0x81194588/0x81194948/0x81193E08 (peek offsets
+0x11941C8...) — the fwlog `in-full: 4, cpy 0x18D66xxx -> 0x8119xxxx`
+lines. **The kernel's `peaks: WDMA4` reads the kernel-allocated buffer
+at IOVA 0x92400000, which the firmware never touches: it is always 0
+and proves nothing.** The downlink is the opposite: the firmware's BD
+mixer writes its own RDMA8 buffer (IOVA 0x91800000), so `peaks: RDMA8`
+is a valid downlink meter. To probe the uplink: `peek 0x11941C8` and
+read the words (S16 stereo pairs; speech shows as +-thousands).
+
+### States observed
+
+- No call (route armed, `SND 09:09` off): `_txadapter_source_update -
+  Voice call status is not ready: 0` every 5 ms — the firmware refuses
+  the uplink; and without the SND pulse at bring-up the mic input
+  freezes after ~1-3 s (the entities hold the last period; the DMA and
+  the in-full copies keep running). Harmless: the daemon's flow (SND on
+  at Voice dial, callaudio boot right after) keeps the input live for
+  the whole call.
+- Call connected: the txadapter relays continuously
+  (`_txadapter_prepare`, `txadapter_signaling_next`, 960 B/5 ms into
+  the modem's voice area). The voice area runs at **32 kHz**: the
+  downlink shows `srccom_update_buffer ... 32000 -> 48000` (2545 lines
+  in one call). A healthy uplink converts 48->32k the same way.
+- Route `loop` is unreliable as an audible mic test: RDMA8 stays
+  stopped under it (no watchdog for ROUTE_LOOP; the mux update logs
+  `__rdma_primcom_source_update-8: Signaled but not updated`). Trust
+  entity peeks instead.
+
+### The blob root cause (the "dead mic" of 05-12)
+
+The first deployed blobs came from an **x1s** (Note20 Ultra) vendor
+tree, fw version `54554b30`: entities filled with real speech, but the
+uplink arrived at the 32 kHz modem unconverted — the far end heard
+crackle then nothing, and `48000 -> 32000` never appeared in the fwlog.
+The official **LineageOS c1s** vendor blobs (fw version `54574230`,
+now in `devices/samsung-c1s/firmware/abx/`) relay correctly: a 666
+voicemail call records the greeting and plays it back. rxse and txse2
+are shared with the S20 FE (VibeOS pins the same sha256); calliope and
+txse1 are per-model. Lesson: **the ABOX firmware is model-specific;
+validate call audio on real calls (voicemail record/replay is
+self-serve), never trust the WDMA4 peak meter.**
+
+### Testing blobs without a rebuild
+
+`echo /path/to/dir > /sys/module/firmware_class/parameters/path` (raw
+.bin files, the kernel falls back from .zst), then stop/boot the
+firmware; the version word in the status line identifies the build.
+Restore the path afterwards (NixOS default:
+`/nix/store/...-firmware/lib/firmware`).
+
+### Radio notes (call adjacent)
+
+- Every call leaves the modem in `searching` within ~1-2 min
+  (root cause unknown). Dials placed on the degraded radio are
+  rejected by the network instantly: CALL_STATUS RELEASED with cause
+  `0x18`. A cold boot (`touch /run/s5123-force-boot` + restart
+  `c1s-s5123-modem`) recovers HOME in ~10 s — and only a HOME/ROAMING
+  registration counts as liveness now (see the watchdog).
+- The voicemail (666, Free) answers with a menu and can record+replay
+  the greeting: the self-serve uplink oracle. DTMF `0x02/0x07` works
+  in its menus.

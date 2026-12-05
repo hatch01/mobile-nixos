@@ -7,7 +7,7 @@
 
 | # | Sujet | État actuel | Difficulté | Priorité |
 |---|---|---|---|---|
-| 1 | Appels avec audio | 🟠 **presque** : compose, décroche, voix descendante, DTMF, haut-parleur, raccroche validés (05/12) — **micro montant KO** (WDMA4=0), appel entrant + CLIP non testés, radio post-appel à corriger | ●●●○○ | P0 |
+| 1 | Appels avec audio | 🟢 **sortant validé bout en bout (05/12 soir)** : compose, sonnerie, décroché, voix descendante ET **montante** (micro), DTMF, haut-parleur, raccroche — cause racine des blobs x1s corrigée ; reste **appel entrant + CLIP** et test qualité sur appel long | ●●○○○ | P0 |
 | 2 | Plasma Mobile sans crash | crash GPU (`AS_ACTIVE stuck`) | ●●●○○ | P1 |
 | 3 | Glitchs graphiques | partiellement contourné (`noafbc`) | ●●●○○ | P1 |
 | 4 | Mise en veille / conso | gouverneur `schedutil` seul, pas de suspend | ●●●●○ | P0 |
@@ -38,17 +38,31 @@ Validé à l'oreille et par les traces :
   l'adresse du bus de session il ne l'obtenait jamais et chaque bouton
   D-Bus-activait callaudiod, qui SIGSEGV),
 - **auto-PIN** (`/var/lib/s5123/sim-pin`) + **watchdog radio**
-  (150 s de silence → ré-inscription ; 120 s de plus → cold boot forcé
-  du modem, qui reprend en ~10 s).
+  (150 s sans inscription HOME/ROAMING → ré-inscription ; 120 s de plus →
+  cold boot forcé du modem, qui reprend en ~10 s). Le trafic RSSI/NET
+  d'un modem non inscrit ne compte plus comme vivacité (05/12 : il
+  masquait l'état dégradé post-appel indéfiniment).
 
-**Reste bloquant** : le **micro montant** (l'autre ne nous entend pas,
-WDMA4 reste à 0 pendant l'appel alors que RDMA8 bouge). Piste
-principale : la route VTS→UAIF6→NSRC4→WDMA4 n'est pas (re)programmée
-après le boot du firmware. Test décisif intégré au kernel : route
-`echo loop` (micros → HP) ; détails et commandes dans `HANDOFF-C1S.md`
-§5. À valider aussi : **appel entrant** (décrochage jamais testé depuis
-le correctif ANSWER) et **CLIP**. Le watchdog radio n'a pas redémarré
-le modem après l'appel du 05/12 (voir §7 du handoff).
+**Le micro montant est CORRIGÉ (05/12 soir).** La cause racine n'était
+pas la route VTS→UAIF6→NSRC4→WDMA4 (elle était saine : vérifiée registre
+par registre via le debugfs `regs`) mais les **blobs calliope eux-mêmes** :
+l'ancien set (venu d'un arbre vendor **x1s**, version `54554b30`) relayait
+les micros à 48 kHz dans la zone voix 32 kHz du modem sans conversion —
+l'interlocuteur entendait un crépitement puis rien. Les blobs du vendor
+**LineageOS c1s officiel** (version `54574230`, `firmware/abx/`) font
+marcher l'uplink : validé en enregistrement/réécoute d'annonce sur la
+messagerie 666. Diagnostics et preuves : `HANDOFF-C1S.md` §12 et
+`modem/PROTOCOL.md` (annexe ABOX). Le peak-mètre `WDMA4` du kernel est
+sans valeur sous firmware (voir annexe) ; la sonde fiable est le `peek`
+des entités.
+
+À valider encore : **appel entrant** (décrochage jamais testé depuis le
+correctif ANSWER), **CLIP**, et un appel long pour la qualité. La
+régression radio post-appel (retombée en `searching` ~1 min après chaque
+appel ; compose sur radio dégradée → rejet immédiat cause `0x18`) est
+contournée côté watchdog : seule une inscription HOME/ROAMING compte
+désormais comme vivacité, le bavard RSSI/NET non enregistré n'esquive
+plus l'escalade (cold boot auto ≤ ~4,5 min).
 
 ---
 
