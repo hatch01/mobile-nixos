@@ -295,14 +295,22 @@ class S5123Cpd:
                 self.active_call = {"dir": 1, "state": 4, "num": ""}
                 self.send_at("\r\nRING\r\n")
             elif sub_c == 0x05:  # CALL_STATUS
-                if len(p) >= 2 and p[1] in (0, 3):
+                # ipc_call_status_data: u8 unknown, u8 type, u8 id,
+                #   u8 status, u8 reason, u8 end_cause
+                #   status: 1=DIALING, 3=CONNECTED, 4=RELEASED, 5=CONNECTING
+                if len(p) >= 4 and p[3] == 4:  # RELEASED
                     self.active_call = None
                     self.send_at("\r\nNO CARRIER\r\n")
                     self.callaudio_stop()
-                elif self.active_call and self.active_call.get("dir") == 0:
-                    # Outgoing call progressed (alerting/active): the modem's
-                    # voice PCM is on, route the call's audio inside ABOX.
+                elif len(p) >= 4 and p[3] == 3:  # CONNECTED
+                    if self.active_call:
+                        self.active_call["state"] = 0
                     self.callaudio_start()
+                elif len(p) >= 4 and p[3] in (1, 5):  # DIALING / CONNECTING
+                    if self.active_call and self.active_call.get("dir") == 0:
+                        # Outgoing call progressed: the modem's voice PCM is
+                        # on, route the call's audio inside ABOX.
+                        self.callaudio_start()
 
         # SMS group (0x04)
         elif main_c == 0x04:
@@ -759,12 +767,14 @@ class S5123Cpd:
         elif u.startswith("AT+CCWA"):
             reply("+CCWA: (0,1)" if u.endswith("=?") else None)
         elif u == "AT+CHUP" or u == "ATH" or u == "ATH0":
-            self.send_ipc(0x02, 0x04, IPC_TYPE_EXEC, b"")
+            # SIPC5 IPC_CALL_RELEASE (0x02/0x03 EXEC), empty payload
+            self.send_ipc(0x02, 0x03, IPC_TYPE_EXEC, b"")
             self.active_call = None
             self.callaudio_stop()
             reply()
         elif u == "ATA":
-            self.send_ipc(0x02, 0x03, IPC_TYPE_EXEC, b"")
+            # SIPC5 IPC_CALL_ANSWER (0x02/0x04 EXEC), empty payload
+            self.send_ipc(0x02, 0x04, IPC_TYPE_EXEC, b"")
             if self.active_call:
                 self.active_call["state"] = 0
             self.callaudio_start()
@@ -772,10 +782,14 @@ class S5123Cpd:
         elif u.startswith("ATD") and u.endswith(";"):
             num = cmd[3:-1].strip()
             self.log(f"Voice dial: {num}")
+            # SIPC5 IPC_CALL_OUTGOING (0x02/0x01 EXEC), ipc_call_outgoing_data:
+            #   u8 unknown, u8 type (1=voice), u8 identity (0=default),
+            #   u8 number_length, u8 prefix (0x11=international else 0),
+            #   number[86] without the leading '+'
             num_b = num.encode("ascii", "ignore")[:80]
-            # SIPC5 IPC_CALL_OUTGOING (0x02/0x01 EXEC): type=1(voice), identity=1, len, prefix, num[86]
-            prefix = 0x91 if num.startswith("+") else 0x81
-            payload = struct.pack("<BBBB", 1, 1, len(num_b), prefix) + num_b.ljust(86, b"\x00")
+            prefix = 0x11 if num_b.startswith(b"+") else 0x00
+            num_b = num_b.lstrip(b"+")
+            payload = struct.pack("<BBBBB", 0, 1, 0, len(num_b), prefix) + num_b.ljust(86, b"\x00")
             self.send_ipc(0x02, 0x01, IPC_TYPE_EXEC, payload)
             self.active_call = {"dir": 0, "state": 2, "num": num}
             reply()
