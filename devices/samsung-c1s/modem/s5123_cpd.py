@@ -159,7 +159,12 @@ class S5123Cpd:
             subprocess.run([ip_bin, "addr", "flush", "dev", "rmnet0"], check=False)
             subprocess.run([ip_bin, "link", "set", "rmnet0", "up"], check=False)
             subprocess.run([ip_bin, "addr", "add", f"{ip}/32", "dev", "rmnet0"], check=False)
-            subprocess.run([ip_bin, "route", "replace", "default", "dev", "rmnet0", "metric", "200"], check=False)
+            # Fallback only: wifi's default (NM, metric 600) must win while
+            # it is up - a metric of 200 here made the whole phone's traffic
+            # stall on a dead-but-present rmnet0 every time the modem
+            # degraded or cold-booted (seen again 06-12 11:01, "internet KO
+            # avec wifi + 4G"). This is the TODO #5 "4G as fallback" shape.
+            subprocess.run([ip_bin, "route", "replace", "default", "dev", "rmnet0", "metric", "2000"], check=False)
             # Add DNS servers if resolv.conf is writable and doesn't already have them
             dns_lines = []
             if dns1 and dns1 != "0.0.0.0":
