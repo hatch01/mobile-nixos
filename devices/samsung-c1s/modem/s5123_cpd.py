@@ -403,16 +403,29 @@ class S5123Cpd:
 
     # ---- Call audio (ABOX calliope firmware) --------------------------
     def callaudio_start(self):
-        """Switch the modem's voice PCM on (IPC SND 0x09/0x09 EXEC 01, as
-        the stock RIL and VibeOS's s5123-cp do) and route the call's audio
-        inside ABOX: exynos-callaudio boots the calliope firmware, gives it
-        the modem's doorbell and keeps the amps and mic path powered."""
+        """Bring the ABOX call route up FIRST - firmware booted, modem
+        doorbell registered, call routed - and only then switch the
+        modem's voice PCM on (IPC SND 0x09/0x09 EXEC 01). The old order
+        (SND first, firmware 2-4 s later) left the modem streaming into
+        the voice area with no consumer, and the VSS handshake engaged
+        only when it won that race: 06-12 11:18 the uplink died mid-call,
+        11:25 the downlink was mute from the start. Synchronous so the
+        voice PCM is really sequenced after the route (the boot takes
+        a few seconds; the call state machine tolerates the wait)."""
         if self.call_audio:
             return
         self.call_audio = True
+        self.log("Call audio: bringing up the ABOX call route")
+        exe = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "exynos-callaudio")
+        try:
+            subprocess.run([exe, "start"], timeout=25,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            self.log("Call audio: route bring-up did not complete in 25 s")
         self.log("Call audio: SND 09:09 -> modem voice PCM on")
         self.send_ipc(0x09, 0x09, IPC_TYPE_EXEC, b"\x01")
-        self._run_callaudio("start")
 
     def callaudio_stop(self):
         if not self.call_audio:
