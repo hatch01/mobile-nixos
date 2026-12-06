@@ -19,6 +19,12 @@
 | 10 | GPS / GNSS | rien, chip à identifier (BCM4775 probable, driver kernel prêt) | ●●●●○ | P2 |
 | 11 | Hygiène doc (README.adoc périmé) | à réactualiser | ●○○○○ | — |
 | 12 | **Rewrite `s5123-cpd` en Rust** (repo/projet séparé) | protocole gelé dans `modem/PROTOCOL.md` (golden vectors des traces réelles) ; le Python reste la référence jusqu'à la parité | ●●●○○ | après stabilisation |
+| 13 | S-Pen (Wacom W9020, I2C) | aucun node ; fw `epen/w9020_c1.bin` dans le dump vendor | ●●○○○ | P1 |
+| 14 | Bluetooth (BCM4375, UART) | rien ; les `.hcd` sont dans le dump vendor | ●●○○○ | P1 |
+| 15 | NFC (NXP probable) | rien, chip à identifier | ●●●○○ | P2 |
+| 16 | Empreinte ultrasonique | rien ; passe par TrustZone (QSEE) | ●●●●● | P2 |
+| 17 | Vibreur / haptique | rien (MAX77705 sur PWM — fonctionne chez VibeOS/r8s) | ●○○○○ | P1 |
+| 18 | Outils VibeOS (`vibeos-nix`) | packaging créé (backup forge.onyx.ovh), **non testé** ; spécialisation lab `c1s-de-lab.nix` prête mais non committée | ●●○○○ | — |
 
 ---
 
@@ -248,6 +254,139 @@ flagships Samsung 2020) — à confirmer, ou GNSS intégré au S5123.
   alors que tout ça marche maintenant) → réactualiser le Hardware Status.
 - Envisager de committer `GUIDE-C1S.md` + ce fichier (`TODO-C1S.md`) dans la branche
   pour les sauvegarder sur le fork.
+
+---
+
+## 12. S-Pen (Wacom W9020) 🟠 P1
+
+**Objectif** : le stylet comme entrée — position, pression, bouton,
+rejet de paume — utilisable dans GNOME (Xournal++, Sudoku au stylet…).
+
+**État actuel** : aucun node, aucun driver. Le Note20 a un digitizer
+**Wacom W9020** sur I2C, firmware `epen/w9020_c1.bin` (dans le dump
+vendor) ; le node de référence est dans le DT vendor :
+`arch/arm64/boot/dts/samsung/exynos9830-c1_input_common.dtsi` (`&wacom`,
+avec `wacom,fw_path` et deux blocs `wacom_elec`).
+
+**Pistes** :
+1. Reprendre le driver vendor (`drivers/input/` du kernel universal9830,
+   la famille wacom I2C Samsung) et évaluer un port minimal.
+2. Comparer avec le `wacom_i2c` mainline (générations EMR plus anciennes) :
+   le protocole série des W90xx est-il couvert ?
+3. Node I2C dans notre DTS (bus, GPIO irq/rst, régulateur) d'après le DT
+   vendor + le firmware dans le paquet `firmware/`.
+4. Côté userspace : libinput voit l'outil stylo (pression, bouton gomme).
+
+**Critère** : écrire dans une app de prise de notes avec pression
+variable, sans que la paume ne fasse de tracés.
+
+---
+
+## 13. Bluetooth (BCM4375, UART) 🟠 P1
+
+**Objectif** : BT 5.0 — audio (casque/enceinte), périphériques,
+partage de connexion.
+
+**État actuel** : rien. Le BCM4375 est la même puce que le Wi-Fi (qui
+marche par brcmfmac), mais sa moitié Bluetooth est sur un **UART**
+dédiauté ; les firmwares `.hcd` sont déjà dans le dump vendor local :
+`bcm4375B1_murata.hcd`, `bcm4375B1_semco.hcd`, `bcm4375B1_semco_sem.hcd`
+(deux fournisseits de module selon la révision de la carte).
+
+**Pistes** :
+1. Repérer l'UART BT + les GPIO (wake/host-wake) dans le DT vendor et
+   les reporter dans notre DTS (serdev).
+2. `hci_uart`/`hci_bcm` + `btattach` (baud élevé, flow control) — le
+   `.hcd` correspondant au module dans le paquet firmware.
+3. Pairing via gnome-bluetooth ; tester l'audio BT avec PipeWire
+   (`bluez5` + le codec SBC d'abord, AAC/aptX ensuite si dispo).
+
+**Critère** : une enceinte BT joue PipeWire et un journal d'appels
+répond depuis un casque BT.
+
+---
+
+## 14. NFC 🟡 P2
+
+**Objectif** : lire/écrire des tags ; ( très long terme : paiement).
+
+**État actuel** : rien. Samsung 2020 = NXP (PN81xx probable) sur I2C,
+driver vendor `nq-nci` ; aucun équivalent mainline direct.
+
+**Pistes** :
+1. Identifier le chip exact dans le DT vendor + `proprietary-files`
+   (les `nfc_nci.*.so` du dump indiquent la génération).
+2. Évaluer un port du driver nq-nci (famille nxp-nci mainline comme
+   base si les registres s'en approchent).
+3. Firmware/calibration NFC du dump vendor → paquet firmware.
+
+**Critère** : `nfctool`/libnfc lit un tag yelpau.
+
+---
+
+## 15. Empreinte digitale (ultrasonique) 🟡 P2 (bloqué TZ)
+
+**Objectif** : déverrouillage par empreinte.
+
+**État actuel** : rien. Le lecteur ultrasonique sous-écran passe par
+**TrustZone/QSEE** (le capteur ne parle qu'au travers des services
+ Qualcomm sécurisés) — sans support QTEE mainline (quasi inexistant),
+ c'est le composant le plus verrouillé du téléphone avec l'ISP.
+
+**Pistes** : uniquement si un jour un shim QTEE existe ; sinon à
+documenter comme définitivement fermé (comme la caméra tant que
+l'ISP n'est pas porté).
+
+**Critère** : unlock par empreinte dans Phosh/GNOME (gsm fingerprint
+via fprintd).
+
+---
+
+## 16. Vibreur / haptique 🟢 facile P1
+
+**Objectif** : retours haptiques UI (feedbackd) et notifications.
+
+**État actuel** : rien. Le moteur haptique pend au **MAX77705**
+(PMIC chargeur) sur un PWM timer — et ça **marche déjà chez VibeOS
+sur r8s** (« force feedback, feedbackd, avec une force/pulsion
+minimales dans le DT »), même PMIC que le nôtre : le port est direct.
+
+**Pistes** :
+1. Le node PWM du DT vendor (`exynos9830-c1*` : quel timer, quelle
+   polarité/min) + `pwm-vibrator` mainline dans notre DTS.
+2. `feedbackd` est déjà dans la session Phosh → tester la boucle
+   complète (tap clavier virtuel, notifications).
+3. Régler la force minimale pour que les petits taps restent perceptibles.
+
+**Critère** : un tap sur le clavier virtuel = une impulsion nette.
+
+---
+
+## 17. Outils VibeOS via `vibeos-nix` ○
+
+**Objectif** : valider le packaging local des outils/apps VibeOS
+(GNOME 51 patché, session, launcher, apps) sur le c1s — l'équivalent
+de l'expérience r8s de pulpoff, en Nix.
+
+**État actuel** : le repo `vibeos-nix` (backup forge.onyx.ovh/
+eymeric/vibeos-nix) est **créé mais jamais testé**. La spécialisation
+lab `c1s-de-lab.nix` (non committée) l'importe déjà : GNOME 51 + GDM
+autologin + overlay `mutter-vibeos` (8 patches : panneau alimenté pour
+l'AOD, échelle 3 en 1080) + le module `vibeos` (session, launcher,
+apps) par-dessus Phosh désactivé.
+
+**Pistes** :
+1. Builder la spécialisation lab (GUIDE §6 : sans flash, via
+   `switch-to-configuration`) et la tester au clavier virtuel près.
+2. Vérifier que les 8 patches mutter s'appliquent au mutter 51.x de
+   CE nixpkgs (déjà annoncé OK) et que la session GDM autologin démarre.
+3. Le launcher/session VibeOS + une app (dictate, navi) ; comparer les
+   perfs GPU aux retours r8s (leur README donne les repères).
+4. Si la session tient : committer `c1s-de-lab.nix` (et revoir
+   l'interaction avec Phosh : deux DE sur le même profil).
+
+**Critère** : une session GNOME-51-VibeOS utilisable : écran allumé au
+boot, AOD, clavier virtuel, une app au stylet/doigt sans crash GPU.
 
 ---
 
