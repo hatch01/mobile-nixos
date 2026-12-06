@@ -320,7 +320,7 @@ class S5123Cpd:
                 elif len(p) >= 4 and p[3] == 3:  # CONNECTED
                     if self.active_call:
                         self.active_call["state"] = 0
-                    self.callaudio_start()
+                        self.callaudio_start()
                 elif len(p) >= 4 and p[3] in (1, 5):  # DIALING / CONNECTING
                     if self.active_call and self.active_call.get("dir") == 0:
                         # Outgoing call progressed: the modem's voice PCM is
@@ -417,7 +417,19 @@ class S5123Cpd:
         # state that lost the network (reg 0x07, no RSSI) after 17:47.
         self.log("Call audio: SND 09:09 -> modem voice PCM off")
         self.send_ipc(0x09, 0x09, IPC_TYPE_EXEC, b"\x00")
-        self._run_callaudio("stop")
+        # Synchronous: a rejected dial fires start and stop within the same
+        # second, and the call must really be gone (route down, or the
+        # racing start cancelled by its generation marker) once this
+        # returns. Waiting out exynos-callaudio's flock is bounded by the
+        # start script's own runtime.
+        exe = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                           "exynos-callaudio")
+        try:
+            subprocess.run([exe, "stop"], timeout=25,
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            self.log("Call audio: stop did not complete in 25 s")
 
     def _run_callaudio(self, action):
         exe = os.path.join(os.path.dirname(os.path.abspath(__file__)),

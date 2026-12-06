@@ -45,7 +45,7 @@ kill_pids() {
 }
 
 start() {
-	local mode=${1:-} v i
+	local mode=${1:-} v i gen
 	# No mode: follow the "Call Speaker Switch" ALSA control
 	# (set by a call-audio service / the dialer, default handset).
 	if [ -z "$mode" ]; then
@@ -57,6 +57,15 @@ start() {
 		fi
 	fi
 	[ -e $FW ] || { log "no ABOX firmware control"; exit 1; }
+
+	# Generation guard: a dial the network rejects instantly fires start
+	# and stop within the same second, and the two can interleave. Every
+	# start bumps $RUN/gen; every stop poisons the current generation in
+	# $RUN/gone. A start whose own generation is poisoned was outraced by
+	# its call's end (05-12 21:25: a 0x18 reject left the route up for
+	# four minutes) and must tear down instead of coming up.
+	gen=$(($(cat $RUN/gen 2>/dev/null || echo 0) + 1))
+	echo $gen > $RUN/gen
 
 	# Keep-alive streams: power the amps, UAIF2, UAIF6 and the mics.
 	# If PipeWire already streams (device busy) the path is powered anyway.
@@ -87,12 +96,23 @@ start() {
 	else
 		log "no modem BAR0: the firmware cannot ring the modem"
 	fi
+	# the call may have died while we were booting (rejected dial): let
+	# the one who buried it win
+	if [ -f $RUN/gone ] && [ "$(cat $RUN/gone)" -ge "$gen" ]; then
+		rm -f $RUN/gone
+		log "call audio start cancelled (call already gone)"
+		stop
+		exit 1
+	fi
 	echo "call $mode" > $FW || { log "call route refused"; stop; exit 1; }
 	echo "$mode" > $RUN/mode
 	log "call audio on ($mode)"
 }
 
 stop() {
+	# poison this generation first: a start of the same call still in
+	# flight must find the marker and cancel itself
+	echo $(cat $RUN/gen 2>/dev/null || echo 0) > $RUN/gone
 	if [ -e $FW ] && grep -q '^running' $FW; then
 		echo hangup > $FW
 		echo stop > $FW || log "firmware stop failed"
