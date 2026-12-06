@@ -25,6 +25,7 @@
 | 16 | Empreinte ultrasonique | rien ; passe par TrustZone (QSEE) | ●●●●● | P2 |
 | 17 | Vibreur / haptique | rien (MAX77705 sur PWM — fonctionne chez VibeOS/r8s) | ●○○○○ | P1 |
 | 18 | Outils VibeOS (`vibeos-nix`) | packaging créé (backup forge.onyx.ovh), **non testé** ; spécialisation lab `c1s-de-lab.nix` prête mais non committée | ●●○○○ | — |
+| 19 | MMS (envoi/réception) | rien — le bearer data marche (`rmnet0`), il manque `mmsd` + l'APN/MMSC Free | ●●○○○ | P2 |
 
 ---
 
@@ -398,3 +399,28 @@ boot, AOD, clavier virtuel, une app au stylet/doigt sans crash GPU.
 - Pousser les builds sur le cache : `nix copy --to ssh-ng://jonquille ...` (§6).
 - Chaque réverso IPC : dumper les trames SIPC5 inconnues dans le journal du daemon
   avant de coder leur parsing (`journalctl -u c1s-s5123-modem`).
+
+## 19. MMS 🟡 P2
+
+**Objectif** : envoyer et recevoir des MMS (photos, groupes SMS).
+
+**État actuel** : rien. Le SMS est validé bout en bout et le bearer
+data fonctionne (`rmnet0`, PDP cid=1 apn `free`) — les MMS sont un
+problème *userspace* : il faut `mmsd` (le daemon MMS de kop316, déjà
+packagé dans nixpkgs) configuré avec l'APN et le MMSC de Free
+(`mmsfree` + MMSC à confirmer dans la doc opérateur), et soit un
+deuxième contexte PDP dédié (cid=2, la daemon a déjà la mécanique
+`CGACT`), soit le même bearer si l'APN `free` route le MMSC.
+
+**Pistes** :
+1. Confirmer les paramètres Free (APN `mmsfree`, MMSC, proxy éventuel).
+2. `services.mmsd` (nixpkgs) + le carrier.conf correspondant ; Phosh
+   et Chatty parlent à mmsd nativement.
+3. Le daemon : activer un contexte MMS (cid=2) à la demande de mmsd,
+   ou vérifier que le MMSC répond sur le bearer `free` existant.
+4. Test réel avec un autre téléphone (photo dans les deux sens).
+
+**Critère** : une photo envoyue par MMS arrive chez le correspondant,
+et une MMS reçue s'affiche dans Chatty.
+
+---
