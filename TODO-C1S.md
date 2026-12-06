@@ -63,8 +63,16 @@ messagerie 666. Diagnostics et preuves : `HANDOFF-C1S.md` §12 et
 sans valeur sous firmware (voir annexe) ; la sonde fiable est le `peek`
 des entités.
 
-À valider encore : **appel entrant** (décrochage jamais testé depuis le
-correctif ANSWER), **CLIP**, et un appel long pour la qualité. La
+Validé de plus (06-12 midi) : **appel entrant** (ami : décroché, voix
+descendante et montante — uplink parfait puis freeze… corrigé par le
+réordonnancement « route ABOX avant SND 09:09 », commit 37f7b171 :
+106 s d'uplink vivant en continu, zéro kick watchdog, les deux
+directions tenues). Reste : **CLIP** (le numéro n'était PAS dans le
+CALL_INCOMING de l'appel réel — 4 octets — et aucun CALL_LINE_ID n'est
+arrivé : il manque l'IPC d'activation du report), un appel long pour
+la qualité, et le **crépitement résiduel** pendant les pauses
+descendantes (underruns internes du firmware — à polir, peut-être via
+`call_effects=1` maintenant que l'ordre est sain). La
 régression radio post-appel (retombée en `searching` ~1 min après chaque
 appel ; compose sur radio dégradée → rejet immédiat cause `0x18`) est
 contournée côté watchdog : seule une inscription HOME/ROAMING compte
@@ -121,6 +129,9 @@ supprimé les artefacts majeurs ; glitchs résiduels à caractériser
 backlight OLED OK. Pas de system suspend ; conso idle inconnue.
 
 **Pistes** :
+0. **Reboot au réveil écran** (vu 06-12 11:31, panel/DSIM ou GPU) :
+   activer ramoops/pstore (région réservée du stock + CONFIG_PSTORE)
+   pour piéger la panique, sinon le crash ne laisse aucune trace.
 1. **Mesurer d'abord** : `powertop -C 30` (rapport), état batterie via la jauge
    MAX77705 (`upower -d`) ; noter %/h écran off.
 2. Suspend : vérifier `cat /sys/power/state` et tenter s2idle. Bloqueurs typiques
