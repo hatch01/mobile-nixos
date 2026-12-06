@@ -11,7 +11,7 @@
 | 2 | Plasma Mobile sans crash | crash GPU (`AS_ACTIVE stuck`) | ●●●○○ | P1 |
 | 3 | Glitchs graphiques | partiellement contourné (`noafbc`) | ●●●○○ | P1 |
 | 4 | Mise en veille / conso | gouverneur `schedutil` seul, pas de suspend | ●●●●○ | P0 |
-| 5 | Bascule 4G ↔ Wi-Fi | deux réseaux gérés séparément, pas de failover | ●●○○○ | P0 |
+| 5 | Bascule 4G ↔ Wi-Fi | 🟢 forme simple validée (06-12 : wifi prioritaire, rmnet0 métrique 2000) ; forme propre (DNS par lien, bearer MM) en reste | ●●○○○ | — |
 | 6 | 5G (NSA) | accroche LTE seulement | ●●●●○ | P1 |
 | 7 | Caméra | rien (ISP FIMC-IS non mainline) | ●●●●● | P2 |
 | 8 | Capteur de luminosité | rien, chip à identifier | ●●○○○ | P1 |
@@ -128,13 +128,18 @@ correctement (écran, tactile, réseau).
 
 ---
 
-## 5. Bascule 4G ↔ Wi-Fi 🔴 P0
+## 5. Bascule 4G ↔ Wi-Fi 🟢 simple (06-12) / forme propre en reste
 
 **Objectif** : Wi-Fi prioritaire, 4G en fallback, bascule automatique dans les deux sens.
 
-**État actuel** : NetworkManager gère le Wi-Fi ; **mais** `rmnet0` est configuré
-directement par le daemon `s5123_cpd` (IP/DNS forcés en contournant NM/MM) →
-deux routes par défaut concurrentes, bascule non coordonnée.
+**État actuel** : **la forme simple est en place et validée** (06-12) :
+le daemon pose la route par défaut de `rmnet0` avec une **métrique de
+fallback (2000)** — le wifi (métrique NM 600) porte tout quand il est
+là, la 4G reprend quand il disparaît. Le téléphone a gardé internet
+pendant le cold boot automatique du modem (le « internet KO avec
+wifi + 4G » du 06-12 11:01 venait de l'ancienne métrique 200).
+Reste la forme propre : DNS par lien dans resolved (le daemon écrit
+encore dans `/etc/resolv.conf`) et le bearer dans ModemManager/NM.
 
 **Pistes** :
 1. **Option simple (recommandée)** : marquer `rmnet0` `unmanaged` dans NM, laisser
